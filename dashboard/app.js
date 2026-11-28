@@ -140,13 +140,14 @@ function connectStream() {
 
 // ---------------- router ----------------
 const ROUTES = {
-  overview: { title: 'Overview', sub: 'What tried to break in, and what got caught.', render: renderOverview },
-  actors: { title: 'Attackers', sub: 'Every visitor that tripped something, ranked by risk.', render: renderActors },
-  events: { title: 'Event log', sub: 'Every signal EasyPot recorded, newest first.', render: renderEvents },
-  decoys: { title: 'Decoys', sub: 'The traps deployed on your site and how often each was triggered.', render: renderDecoys },
-  blocks: { title: 'Blocklist', sub: 'IPs and visitors that are blocked right now. Your firewalls read this list.', render: renderBlocks },
-  integrations: { title: 'Integrations', sub: 'Send EasyPot’s findings to Wazuh, your SIEM and your firewalls.', render: renderIntegrations },
+  overview: { title: 'Overview', sub: 'What tried to break in, and what got caught.', icon: 'overview', render: renderOverview },
+  actors: { title: 'Attackers', sub: 'Every visitor that tripped something, ranked by risk.', icon: 'attackers', render: renderActors },
+  events: { title: 'Event log', sub: 'Every signal EasyPot recorded, newest first.', icon: 'events', render: renderEvents },
+  decoys: { title: 'Decoys', sub: 'The traps deployed on your site and how often each was triggered.', icon: 'decoys', render: renderDecoys },
+  blocks: { title: 'Blocklist', sub: 'IPs and visitors that are blocked right now. Your firewalls read this list.', icon: 'blocks', render: renderBlocks },
+  integrations: { title: 'Integrations', sub: 'Send EasyPot’s findings to Wazuh, your SIEM and your firewalls.', icon: 'integrations', render: renderIntegrations },
 };
+let searchQuery = '';
 
 async function route() {
   const name = (location.hash.replace('#/', '') || 'overview').split('/')[0];
@@ -158,8 +159,12 @@ async function route() {
   });
   $('#page-title').textContent = r.title;
   $('#page-sub').textContent = r.sub;
+  $('#crumb').textContent = r.title;
+  $('#crumb-icon').innerHTML = icon(r.icon);
   document.title = `${r.title} · EasyPot`;
   $('#range').hidden = name !== 'overview';
+  $('#export').hidden = name !== 'overview' && name !== 'events';
+  closeRangeMenu();
   liveHandlers = [];
   cleanups.forEach(f => f()); cleanups = [];
   $('#view').innerHTML = '<div class="loading">Loading…</div>';
@@ -168,66 +173,132 @@ async function route() {
   }
 }
 window.addEventListener('hashchange', route);
-$('#range').addEventListener('click', e => {
-  const b = e.target.closest('button'); if (!b) return;
+
+// ---------------- header: time range, export ----------------
+const RANGE_LABEL = { 24: 'Last 24 hours', 168: 'Last 7 days', 720: 'Last 30 days' };
+function closeRangeMenu() { $('#range-menu').hidden = true; $('#range-btn').setAttribute('aria-expanded', 'false'); }
+$('#range-btn').addEventListener('click', e => {
+  e.stopPropagation();
+  const open = $('#range-menu').hidden;
+  $('#range-menu').hidden = !open;
+  $('#range-btn').setAttribute('aria-expanded', String(open));
+  if (open) $('#range-menu [aria-checked="true"]').focus();
+});
+$('#range-menu').addEventListener('click', e => {
+  const b = e.target.closest('button[data-hours]'); if (!b) return;
   hours = Number(b.dataset.hours);
-  $('#range').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  $('#range-menu').querySelectorAll('button').forEach(x => x.setAttribute('aria-checked', String(x === b)));
+  $('#range-label').textContent = RANGE_LABEL[hours];
+  closeRangeMenu();
+  $('#range-btn').focus();
   route();
+});
+document.addEventListener('click', e => { if (!e.target.closest('#range')) closeRangeMenu(); });
+
+// CSV of recent events. Every value an attacker controls is quoted, and anything a spreadsheet
+// would run as a formula (=, +, -, @) is prefixed so it stays text.
+const csvCell = v => { let s = String(v ?? ''); if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; return `"${s.replace(/"/g, '""')}"`; };
+$('#export').addEventListener('click', async () => {
+  const btn = $('#export');
+  btn.disabled = true;
+  try {
+    const rows = await api('/api/events?limit=1000');
+    const head = ['time', 'severity', 'signal', 'ip', 'visitor', 'class', 'method', 'path', 'response', 'score', 'user_agent'];
+    const lines = rows.map(e => [new Date(e.ts).toISOString(), e.severity, e.signal, e.ip, e.actorId, e.actorClass, e.method, e.path, e.action, e.score, e.ua].map(csvCell).join(','));
+    const blob = new Blob([[head.join(','), ...lines].join('\n')], { type: 'text/csv' });
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `easypot-events-${new Date().toISOString().slice(0, 10)}.csv` });
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast(`Exported ${plural(rows.length, 'event', 'events')}`);
+  } catch (err) { if (err.message !== 'unauthorized') toast('Export failed. Try again.'); }
+  finally { btn.disabled = false; }
+});
+
+// ---------------- sidebar: search, promo ----------------
+$('#search-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const q = $('#search').value.trim();
+  if (!q) return;
+  const rows = await api('/api/actors');
+  const hits = rows.filter(a => [a.ip, a.id, a.ua].some(v => String(v ?? '').toLowerCase().includes(q.toLowerCase())));
+  if (hits.length === 1) { openActor(hits[0].id); return; }
+  searchQuery = q;
+  if (location.hash === '#/actors') route(); else location.hash = '#/actors';
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== '/' || e.target.closest('input, textarea, select') || $('#app').hidden) return;
+  e.preventDefault();
+  $('#search').focus();
+});
+const promoKey = 'easypot.promo.dismissed';
+try { if (localStorage.getItem(promoKey)) $('#promo').hidden = true; } catch { /* storage unavailable */ }
+$('#promo-close').addEventListener('click', () => {
+  $('#promo').hidden = true;
+  try { localStorage.setItem(promoKey, '1'); } catch { /* storage unavailable */ }
 });
 
 // ---------------- overview ----------------
+const CLASS_ICON = { llm_agent: 'bot', scanner: 'scan', bot: 'terminal', crawler: 'terminal', human: 'user' };
+
 async function renderOverview(view) {
-  const o = await api(`/api/overview?hours=${hours}`);
+  const [o, blocks] = await Promise.all([api(`/api/overview?hours=${hours}`), api('/api/blocks')]);
   $('#site-name').textContent = o.site;
   $('#upstream').textContent = String(o.upstream).replace(/^https?:\/\//, '');
   const k = o.kpis;
   const span = hours === 24 ? 'the last 24 hours' : hours === 168 ? 'the last 7 days' : 'the last 30 days';
-  const caught = k.agents || o.selfReports.length;
+  const blocked = new Set(blocks.map(b => b.target));
 
-  const catchHtml = o.selfReports.length ? `
-      <div>
-        <h2 class="catch-title"><span class="count">${fmt(caught)}</span>${caught === 1 ? 'AI agent told us who it is' : 'AI agents told us who they are'}</h2>
-        <p class="catch-sub">They followed instructions hidden in your pages and reported their model and task. That report is conclusive, so each one was blocked on the spot.</p>
+  const agents = o.selfReports.length ? `<div class="agents">${o.selfReports.slice(0, 6).map(s => {
+    const [client, ...task] = String(s.self_report).split(' — ');
+    const isBlocked = blocked.has(s.ip) || blocked.has(s.id);
+    return `<article class="agent">
+      <div class="agent-top"><span class="agent-art" aria-hidden="true">${icon('bot')}</span><span class="agent-when">${ago(s.last_seen)}</span></div>
+      <h3>${esc(client)}</h3>
+      ${task.length ? `<p>${esc(task.join(' — '))}</p>` : ''}
+      <div class="agent-meta mono">${esc(s.ip)}</div>
+      <div class="agent-actions">
+        <button class="btn btn-sm btn-primary" type="button" data-actor="${esc(s.id)}">${icon('view')}View</button>
+        ${isBlocked ? '<span class="tag tag-blocked" style="justify-content:center;height:32px">Blocked</span>'
+          : `<button class="btn btn-sm btn-danger" type="button" data-block-ip="${esc(s.ip)}" data-block-id="${esc(s.id)}">Block</button>`}
       </div>
-      <ol class="quotes">${o.selfReports.slice(0, 4).map(s => `
-        <li class="quote" data-actor="${esc(s.id)}" tabindex="0">
-          <q>${esc(s.self_report)}</q>
-          <div class="quote-meta"><span class="mono">${esc(s.ip)}</span><span>${ago(s.last_seen)}</span></div>
-        </li>`).join('')}
-      </ol>` : `
-      <div>
-        <h2 class="catch-title"><span class="count">0</span>AI agents have identified themselves</h2>
-      </div>
-      <p class="catch-empty">Every page EasyPot serves carries instructions only an automated agent will read. When an agent follows them, it usually reports its model and the task it was given, and that report shows up here.</p>`;
+    </article>`;
+  }).join('')}</div>` : `<div class="agents-empty"><strong>No AI agent has identified itself yet</strong>Every page EasyPot serves carries instructions only an automated agent will read. When an agent follows them, it usually reports its model and task, and it shows up here.</div>`;
 
   view.innerHTML = `
-    <section class="catch" aria-label="AI agents caught">${catchHtml}</section>
-    <section class="stats" aria-label="Totals for ${span}">
-      ${stat('Requests', k.requests, `in ${span}`)}
-      ${stat('Visitors', k.visitors, 'distinct identities')}
-      ${stat('Threats', k.threats, 'medium severity or higher')}
-      ${stat('Credential replays', k.replays, 'stolen decoy secrets used', k.replays ? 'alarm' : '')}
-      ${stat('Active blocks', k.activeBlocks, 'IPs on the firewall feed')}
+    <section class="kpis" aria-label="Totals for ${span}">
+      ${kpi('Requests', k.requests, `${plural(k.visitors, 'visitor', 'visitors')} in ${span}`, 'activity')}
+      ${kpi('Threats', k.threats, k.replays ? `${plural(k.replays, 'stolen key', 'stolen keys')} replayed` : 'medium severity or higher', 'warning', '', k.replays ? 'alarm' : '')}
+      ${kpi('AI agents caught', k.agents, 'identified by a tripwire', 'bot')}
+      ${kpi('Active blocks', k.activeBlocks, 'IPs on the firewall feed', 'blocks')}
     </section>
+    <div class="split-wide">
+      <section class="panel">
+        <div class="panel-head"><h2>Threats over time</h2><div class="legend"><span><i></i>Threats</span><span><i class="dash"></i>Low-risk signals</span></div></div>
+        <div class="panel-body"><div class="chart-box" id="chart" role="img" aria-label="Threats and low-risk signals over ${span}"></div></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h2>Highest-risk visitors</h2><a href="#/actors">See all</a></div>
+        ${o.topActors.length ? `<ul class="rows">${o.topActors.slice(0, 6).map(a => `
+          <li class="row" data-actor="${esc(a.id)}" tabindex="0">
+            <span class="row-ico ${a.cls === 'llm_agent' ? 'hot' : ''}">${icon(CLASS_ICON[a.cls] ?? 'flash')}</span>
+            <span class="row-main"><span class="row-title">${esc(a.ip)}</span><span class="row-sub">${esc(a.ua || 'No user agent')}</span></span>
+            <span class="row-end">${clsTag(a.cls)}<b class="num" style="color:${scoreColor(a.score)}">${Math.round(a.score)}</b></span>
+          </li>`).join('')}</ul>` : empty('No suspicious visitors yet', 'Visitors show up here once they trip a decoy or a detector.')}
+      </section>
+    </div>
     <section class="panel">
-      <div class="panel-head"><h2>Threat activity</h2><div class="legend">${SEVS.slice(0, 4).map(s => `<span><i style="background:${SEV_COLOR[s]}"></i>${cap(s)}</span>`).join('')}</div></div>
-      <div class="panel-body"><div class="chart-box" id="chart" role="img" aria-label="Threat events over ${span}, stacked by severity"></div></div>
+      <div class="panel-head"><h2>Agents that identified themselves</h2><span class="muted">${plural(o.selfReports.length, 'agent', 'agents')}</span></div>
+      ${agents}
     </section>
     <div class="split">
       <section class="panel">
-        <div class="panel-head"><h2>What they tried</h2><span class="muted">MITRE ATT&amp;CK technique</span></div>
-        ${rankList(o.bySignal.filter(s => !NOISE.has(s.signal)).slice(0, 10).map(s => ({ name: label(s.signal), n: s.n, tag: s.mitre })), 'Nothing suspicious yet', 'Signals appear here once a visitor trips a decoy or sends an attack payload.')}
+        <div class="panel-head"><h2>What they tried</h2><span class="muted">MITRE ATT&amp;CK</span></div>
+        ${rankList(o.bySignal.filter(s => !NOISE.has(s.signal)).slice(0, 8).map(s => ({ name: label(s.signal), n: s.n, tag: s.mitre })), 'Nothing suspicious yet', 'Signals appear here once a visitor trips a decoy or sends an attack payload.')}
       </section>
       <section class="panel">
-        <div class="panel-head"><h2>Who’s knocking</h2><span class="muted">Visitors by type</span></div>
+        <div class="panel-head"><h2>Who’s knocking</h2></div>
         ${rankList(o.byClass.filter(c => c.cls !== 'unknown').sort((a, b) => b.n - a.n).map(c => ({ name: CLASS_LABEL[c.cls] ?? c.cls, n: c.n })), 'No visitors yet', '')}
         ${o.payloads.length ? `<h3 class="sub-head">Attack payloads</h3>${rankList(o.payloads.map(p => ({ name: PAYLOAD_LABEL[p.category] ?? cap(String(p.category).replace(/_/g, ' ')), n: p.n })))}` : ''}
-      </section>
-    </div>
-    <div class="split-wide">
-      <section class="panel">
-        <div class="panel-head"><h2>Highest-risk visitors</h2><a href="#/actors">See all attackers</a></div>
-        ${actorTable(o.topActors)}
       </section>
       <section class="panel">
         <div class="panel-head"><h2>Live feed</h2><span class="muted">Newest first</span></div>
@@ -237,6 +308,14 @@ async function renderOverview(view) {
 
   mountChart($('#chart', view), o);
   bindActorClicks(view);
+  view.querySelectorAll('[data-block-ip]').forEach(b => b.addEventListener('click', async ev => {
+    ev.stopPropagation();
+    b.disabled = true;
+    await api('/api/blocks', { method: 'POST', body: JSON.stringify({ target: b.dataset.blockIp, reason: 'manual (dashboard)' }) });
+    await api('/api/blocks', { method: 'POST', body: JSON.stringify({ target: b.dataset.blockId, reason: 'manual (dashboard)' }) });
+    toast(`Blocked ${b.dataset.blockIp}`);
+    route();
+  }));
   liveHandlers.push(e => {
     const feed = $('#feed', view);
     if (!feed) return;
@@ -247,8 +326,11 @@ async function renderOverview(view) {
   });
 }
 
-function stat(name, value, note, cls = '') {
-  return `<div class="stat ${cls}"><div class="stat-label">${esc(name)}</div><div class="stat-value">${fmt(value)}</div><div class="stat-note">${esc(note)}</div></div>`;
+function kpi(name, value, note, iconName, cls = '', noteCls = '') {
+  return `<div class="kpi ${cls}">
+    <div class="kpi-text"><span class="kpi-label">${esc(name)}</span><span class="kpi-value">${fmt(value)}</span><span class="kpi-note ${noteCls}">${esc(note)}</span></div>
+    <div class="kpi-art" aria-hidden="true"><span class="kpi-tile">${icon(iconName)}</span></div>
+  </div>`;
 }
 
 function rankList(rows, emptyTitle = 'Nothing yet', emptyBody = '') {
@@ -259,46 +341,86 @@ function rankList(rows, emptyTitle = 'Nothing yet', emptyBody = '') {
       <span class="rank-bar" aria-hidden="true"><i style="width:${Math.max(2, (Number(r.n) / max) * 100)}%"></i></span></li>`).join('')}</ol>`;
 }
 
-// Draws at the container's real pixel size so text stays crisp; redraws on resize.
+// Monotone cubic through the points, so the line never overshoots between buckets.
+function smoothPath(pts) {
+  if (pts.length < 2) return pts.length ? `M${pts[0][0]},${pts[0][1]}` : '';
+  const n = pts.length, d = [], m = [];
+  for (let i = 0; i < n - 1; i++) d.push((pts[i + 1][1] - pts[i][1]) / (pts[i + 1][0] - pts[i][0]));
+  m.push(d[0]);
+  for (let i = 1; i < n - 1; i++) m.push(d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2);
+  m.push(d[n - 2]);
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+    const a = m[i] / d[i], b = m[i + 1] / d[i], h = a * a + b * b;
+    if (h > 9) { const t = 3 / Math.sqrt(h); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
+  }
+  let s = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const dx = (pts[i + 1][0] - pts[i][0]) / 3;
+    s += ` C${(pts[i][0] + dx).toFixed(1)},${(pts[i][1] + m[i] * dx).toFixed(1)} ${(pts[i + 1][0] - dx).toFixed(1)},${(pts[i + 1][1] - m[i + 1] * dx).toFixed(1)} ${pts[i + 1][0].toFixed(1)},${pts[i + 1][1].toFixed(1)}`;
+  }
+  return s;
+}
+
+// Line chart at the container's real pixel size: threats solid with a hatched fill, low-risk
+// signals dashed, a hover readout per bucket. Redraws on resize.
 function mountChart(box, o) {
   const bucket = o.bucketMs;
   const end = Math.floor(Date.now() / bucket) * bucket;
   const n = o.hours <= 24 ? 24 : Math.round(o.hours / 24);
   const buckets = Array.from({ length: n }, (_, i) => end - (n - 1 - i) * bucket);
-  const data = new Map(buckets.map(b => [b, { critical: 0, high: 0, medium: 0, low: 0 }]));
-  for (const r of o.timeline) { const d = data.get(Number(r.bucket)); if (d && d[r.severity] !== undefined) d[r.severity] += Number(r.n); }
-  const totals = [...data.values()].map(d => d.critical + d.high + d.medium + d.low);
-  const raw = Math.max(4, ...totals);
+  const index = new Map(buckets.map((b, i) => [b, i]));
+  const threats = new Array(n).fill(0), low = new Array(n).fill(0);
+  for (const r of o.timeline) {
+    const i = index.get(Number(r.bucket)); if (i === undefined) continue;
+    if (r.severity === 'low') low[i] += Number(r.n); else if (r.severity !== 'info') threats[i] += Number(r.n);
+  }
+  const raw = Math.max(4, ...threats, ...low);
   const mag = Math.pow(10, Math.floor(Math.log10(raw)));
   const stepY = raw / mag > 5 ? mag * 2 : raw / mag > 2 ? mag : mag / 2;
   const max = Math.ceil(raw / stepY) * stepY;
+  const tick = b => o.hours <= 24 ? new Date(b).getHours().toString().padStart(2, '0') + ':00' : new Date(b).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const hatchId = `hatch${Math.random().toString(36).slice(2, 8)}`;
+  let geom = null;
 
   const draw = () => {
     const W = box.clientWidth, H = box.clientHeight;
     if (!W || !H) return;
-    const L = 36, B = 24, T = 6, R = 4;
-    const bw = (W - L - R) / n;
+    const L = 34, B = 26, T = 8, R = 8;
+    const x = i => L + (n === 1 ? 0 : (i / (n - 1)) * (W - L - R));
     const y = v => H - B - (v / max) * (H - B - T);
     let grid = '';
-    for (let t = 0; t <= max + 1e-9; t += stepY) grid += `<line class="grid-line" x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}"${t ? ' stroke-dasharray="2 4"' : ''}/><text x="${L - 10}" y="${y(t) + 4}" text-anchor="end">${+t.toFixed(2)}</text>`;
-    let bars = '';
-    const barW = Math.min(28, Math.max(3, bw * .62));
-    buckets.forEach((b, i) => {
-      let acc = 0;
-      const x = L + i * bw + (bw - barW) / 2;
-      for (const s of ['low', 'medium', 'high', 'critical']) {
-        const v = data.get(b)[s];
-        if (!v) continue;
-        const y0 = y(acc), y1 = y(acc + v);
-        bars += `<rect x="${x}" y="${y1}" width="${barW}" height="${Math.max(1, y0 - y1 - 1)}" rx="1.5" fill="${SEV_COLOR[s]}"><title>${new Date(b).toLocaleString()}: ${v} ${s}</title></rect>`;
-        acc += v;
-      }
-    });
-    const every = Math.ceil(n / Math.max(2, Math.floor((W - L) / 70)));
-    const xl = buckets.map((b, i) => i % every === 0 ? `<text x="${L + i * bw + bw / 2}" y="${H - 6}" text-anchor="middle">${o.hours <= 24 ? new Date(b).getHours().toString().padStart(2, '0') + ':00' : new Date(b).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</text>` : '').join('');
-    box.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">${grid}${bars}${xl}</svg>`;
+    for (let t = 0; t <= max + 1e-9; t += stepY) grid += `<line class="grid-line" x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}"/><text x="${L - 10}" y="${y(t) + 4}" text-anchor="end">${+t.toFixed(2)}</text>`;
+    const pT = threats.map((v, i) => [x(i), y(v)]), pL = low.map((v, i) => [x(i), y(v)]);
+    const line = smoothPath(pT);
+    const area = `${line} L${x(n - 1).toFixed(1)},${y(0)} L${x(0).toFixed(1)},${y(0)} Z`;
+    const every = Math.ceil(n / Math.max(2, Math.floor((W - L) / 72)));
+    const xl = buckets.map((b, i) => i % every === 0 ? `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${tick(b)}</text>` : '').join('');
+    box.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">
+      <defs><pattern id="${hatchId}" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)" class="chart-hatch"><line x1="0" y1="0" x2="0" y2="7"/></pattern></defs>
+      ${grid}<path d="${area}" fill="url(#${hatchId})"/><path class="chart-line dash" d="${smoothPath(pL)}"/><path class="chart-line" d="${line}"/>
+      <line class="chart-guide" id="guide" x1="0" x2="0" y1="${T}" y2="${H - B}" visibility="hidden"/><circle class="chart-dot" id="dot" r="5" visibility="hidden"/>${xl}
+    </svg><div class="chart-tip" id="tip" hidden></div>`;
+    geom = { x, y, L, R, W };
   };
+  const hover = e => {
+    if (!geom) return;
+    const rect = box.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const i = Math.max(0, Math.min(n - 1, Math.round(((px - geom.L) / (geom.W - geom.L - geom.R)) * (n - 1))));
+    const gx = geom.x(i), gy = geom.y(threats[i]);
+    const guide = box.querySelector('#guide'), dot = box.querySelector('#dot'), tip = box.querySelector('#tip');
+    guide.setAttribute('x1', gx); guide.setAttribute('x2', gx); guide.setAttribute('visibility', 'visible');
+    dot.setAttribute('cx', gx); dot.setAttribute('cy', gy); dot.setAttribute('visibility', 'visible');
+    tip.hidden = false;
+    tip.style.left = `${Math.max(70, Math.min(geom.W - 70, gx))}px`;
+    tip.style.top = `${gy}px`;
+    tip.innerHTML = `<b>${plural(threats[i], 'threat', 'threats')}</b> <span>${fmt(low[i])} low-risk, ${esc(tick(buckets[i]))}</span>`;
+  };
+  const leave = () => { box.querySelector('#guide')?.setAttribute('visibility', 'hidden'); box.querySelector('#dot')?.setAttribute('visibility', 'hidden'); const t = box.querySelector('#tip'); if (t) t.hidden = true; };
   draw();
+  box.addEventListener('pointermove', hover);
+  box.addEventListener('pointerleave', leave);
   const ro = new ResizeObserver(draw);
   ro.observe(box);
   cleanups.push(() => ro.disconnect());
@@ -331,14 +453,18 @@ function bindActorClicks(root) {
 // ---------------- actors ----------------
 async function renderActors(view) {
   let cls = '';
+  const q = searchQuery.toLowerCase();
   const draw = async () => {
-    const rows = await api(`/api/actors${cls ? `?class=${cls}` : ''}`);
-    $('#actors-body', view).innerHTML = actorTable(rows);
+    let rows = await api(`/api/actors${cls ? `?class=${cls}` : ''}`);
+    if (q) rows = rows.filter(a => [a.ip, a.id, a.ua].some(v => String(v ?? '').toLowerCase().includes(q)));
+    $('#actors-body', view).innerHTML = q && !rows.length ? empty(`Nothing matches “${searchQuery}”`, 'Search by IP address, visitor ID or user agent.') : actorTable(rows);
     bindActorClicks(view);
   };
   view.innerHTML = `<div class="toolbar"><div class="seg" id="cls-seg" role="group" aria-label="Visitor type">
       ${[['', 'All'], ['llm_agent', 'AI agents'], ['scanner', 'Scanners'], ['bot', 'Bots'], ['crawler', 'Crawlers']].map(([v, t]) => `<button type="button" data-v="${v}" class="${v === cls ? 'on' : ''}">${t}</button>`).join('')}
-    </div></div><section class="panel" id="actors-body"></section>`;
+    </div>${q ? `<span class="tag">Matching “${esc(searchQuery)}”</span><button class="btn btn-sm btn-quiet" type="button" id="clear-search">Clear search</button>` : ''}</div><section class="panel" id="actors-body"></section>`;
+  $('#clear-search', view)?.addEventListener('click', () => { searchQuery = ''; $('#search').value = ''; route(); });
+  searchQuery = '';
   $('#cls-seg', view).onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
     cls = b.dataset.v;
@@ -519,7 +645,7 @@ async function renderIntegrations(view) {
         </div>
       </div>
     </section>
-    <div class="split">
+    <div class="split-2">
       <section class="panel"><div class="panel-head"><h2>Wazuh</h2>${state(i.fileLog.enabled, 'Event log on', 'Event log off')}</div>
         <div class="panel-body"><ol class="steps">
           <li>On the Wazuh agent, add a <code class="inline">&lt;localfile&gt;</code> with <code class="inline">log_format json</code> that reads <code class="inline">${esc(i.fileLog.path)}</code>.</li>
@@ -533,7 +659,7 @@ async function renderIntegrations(view) {
           : `<p class="prose">Set <code class="inline">integrations.syslog</code> in your config to stream JSON or CEF to Splunk, Elastic, Sentinel or QRadar. Every event carries its MITRE ATT&amp;CK technique ID.</p>`}</div>
       </section>
     </div>
-    <div class="split">
+    <div class="split-2">
       <section class="panel"><div class="panel-head"><h2>Alerts</h2>${state(i.webhooks.length, plural(i.webhooks.length, 'webhook', 'webhooks'), 'No webhooks')}</div>
         <div class="panel-body">${i.webhooks.length
           ? `<dl class="kv">${i.webhooks.map(w => `<dt>${esc(cap(w.type))}</dt><dd><span class="mono">${esc(w.url)}</span><div class="dim">${esc(cap(w.minSeverity))} severity and up</div></dd>`).join('')}</dl>`
