@@ -138,5 +138,67 @@ await step('refuses to start without an upstream, with a message that says what 
   assert.match(out.o, /no upstream set: point EasyPot at your app with EASYPOT_UPSTREAM/);
 });
 
+await step('decoys-only mode: no upstream, decoys answered, every other path is a 404', async () => {
+  const dir4 = mkdtempSync(join(tmpdir(), 'easypot-decoysonly-'));
+  writeFileSync(join(dir4, 'cfg.json'), JSON.stringify({ listen: { host: '127.0.0.1', port: PX + 20 }, decoysOnly: true, trustProxy: 1, logPath: join(dir4, 'hits.jsonl'), health: { port: 0 } }));
+  const env = { ...process.env, EASYPOT_CONFIG: join(dir4, 'cfg.json') };
+  delete env.EASYPOT_UPSTREAM;
+  const p4 = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'dist/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let o = ''; p4.stdout.on('data', d => { o += d; }); p4.stderr.on('data', d => { o += d; });
+  try {
+    for (let i = 0; i < 50 && !o.includes('listening on port'); i++) await wait(100);
+    assert.match(o, /decoys only: anything else gets a 404/);
+    const get = (path, xff) => fetch(`http://127.0.0.1:${PX + 20}${path}`, { headers: { 'x-forwarded-for': xff } });
+    const d = await get('/.env', '198.51.100.7');
+    assert.equal(d.status, 200);
+    assert.match(await d.text(), /AWS_ACCESS_KEY_ID=/);
+    assert.equal((await get('/', '198.51.100.7')).status, 404);
+    await wait(200);
+    assert.match(readFileSync(join(dir4, 'hits.jsonl'), 'utf8'), /"ip":"198\.51\.100\.7","method":"GET","path":"\/\.env"/);
+  } finally { p4.kill(); }
+});
+
+await step('EASYPOT_LOG_PATH=- writes each hit as a JSON line on standard output', async () => {
+  const dir6 = mkdtempSync(join(tmpdir(), 'easypot-stdout-'));
+  writeFileSync(join(dir6, 'cfg.json'), JSON.stringify({ listen: { host: '127.0.0.1', port: PX + 30 }, decoysOnly: true, health: { port: 0 } }));
+  const env = { ...process.env, EASYPOT_CONFIG: join(dir6, 'cfg.json'), EASYPOT_LOG_PATH: '-' };
+  delete env.EASYPOT_UPSTREAM;
+  const p6 = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'dist/index.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let o = ''; p6.stdout.on('data', d => { o += d; });
+  try {
+    for (let i = 0; i < 50 && !o.includes('listening on port'); i++) await wait(100);
+    assert.match(o, /logging hits to standard output/);
+    await fetch(`http://127.0.0.1:${PX + 30}/.git/config`).then(r => r.text());
+    await wait(200);
+    const hit = o.split('\n').find(l => l.startsWith('{'));
+    assert.equal(JSON.parse(hit).decoy, 'git-config');
+  } finally { p6.kill(); }
+});
+
+await step('the nginx snippet routes every built-in decoy file to EasyPot, and nothing real', async () => {
+  const conf = readFileSync('deploy/nginx/easypot-decoys.conf', 'utf8');
+  const files = new RegExp(/^location ~\* (\S+) \{/m.exec(conf)[1], 'i');
+  const logins = new RegExp(/^# location ~\* (\S+) \{/m.exec(conf)[1], 'i');
+  const { builtinDecoys } = await import('../dist/decoys.js');
+  for (const d of builtinDecoys()) for (const path of d.paths) {
+    const re = d.id === 'admin-login' ? logins : files;
+    assert.ok(re.test(path), `${d.id} path ${path} is not covered by the nginx snippet`);
+  }
+  for (const real of ['/', '/env', '/.envoy', '/.environment', '/.git/objects/ab/cdef', '/backup', '/backups/', '/admin/users', '/docs/.env.md'])
+    assert.ok(!files.test(real) && !logins.test(real), `${real} would be wrongly sent to EasyPot`);
+});
+
+await step('decoys-only mode refuses an upstream, so the two modes can\'t be mixed up', async () => {
+  const dir5 = mkdtempSync(join(tmpdir(), 'easypot-mixed-'));
+  writeFileSync(join(dir5, 'cfg.json'), JSON.stringify({ decoysOnly: true, upstream: 'http://10.0.1.20:3000' }));
+  const out = await new Promise(resolve => {
+    const p5 = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'dist/index.js'], { env: { ...process.env, EASYPOT_CONFIG: join(dir5, 'cfg.json') }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let o = ''; p5.stdout.on('data', d => { o += d; }); p5.stderr.on('data', d => { o += d; });
+    p5.on('exit', code => resolve({ code, o }));
+  });
+  assert.equal(out.code, 1);
+  assert.match(out.o, /decoys-only mode never forwards traffic/);
+});
+
 console.log(`\n${passed} passed`);
 cleanup(0);

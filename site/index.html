@@ -76,7 +76,7 @@
     <section class="hero hero-plain" id="top">
       <div class="wrap">
         <h1>Fake endpoints.<br>Real logs.</h1>
-        <p class="mono-lede">A small, open-source reverse proxy. Serve a convincing fake <code>.env</code>, admin login or database backup instead of your real app, and log who asked for it.</p>
+        <p class="mono-lede">Serve a convincing fake <code>.env</code>, admin login or database backup to whoever goes looking, and log who asked. Add it to the nginx or load balancer you already run. Your real traffic never touches it.</p>
         <div class="hero-cta">
           <a class="btn btn-solid" href="https://github.com/Oxjade/Easy-pot" rel="noopener">Clone it, free</a>
           <a class="btn btn-line" href="docs.html">Production guide</a>
@@ -91,9 +91,9 @@
           <h2>One job, done simply.</h2>
         </div>
         <ol class="steps-simple">
-          <li><span><b>Deploy inline.</b> A reverse proxy between the internet and your app. Real traffic passes straight through.</span></li>
+          <li><span><b>Add one rule.</b> Your existing nginx, load balancer or ingress sends a handful of paths no real visitor asks for to EasyPot. Everything else is untouched.</span></li>
           <li><span><b>Decoys go live.</b> The classics ship built in: <code>.env</code>, <code>.git/config</code>, an admin login, a database backup, AWS credentials. Add your own in a config file: a path, a status code, a body.</span></li>
-          <li><span><b>A request hits one.</b> It gets the fake response. Your real app never sees it.</span></li>
+          <li><span><b>A scanner asks for one.</b> It gets the fake response. Your real app never sees it.</span></li>
           <li><span><b>It's logged.</b> One JSON line appended to a file: the IP, the path, the decoy, the time. Nothing is scored, blocked, or sent anywhere — that's it.</span></li>
         </ol>
       </div>
@@ -124,14 +124,16 @@
       <div class="wrap">
         <div class="head">
           <p class="kicker">Integrate</p>
-          <h2>Live in front of your site in minutes.</h2>
+          <h2>No new infrastructure.</h2>
         </div>
-        <pre class="code-plain"><code><span class="c"># On a server with Docker, with your domain's DNS pointing at it</span>
-git clone https://github.com/Oxjade/Easy-pot.git
-cd Easy-pot/deploy/protect
-cp .env.example .env     <span class="c"># your domain, and your app's private address</span>
-docker compose up -d</code></pre>
-        <p class="pro-note">HTTPS is set up automatically. Already on Docker Compose, behind Cloudflare, or on one server? The <a href="docs.html">production guide</a> covers each setup step by step, including locking down your app.</p>
+        <pre class="code-plain"><code><span class="c"># 1. Run EasyPot anywhere on your private network</span>
+docker run -d --name easypot --restart unless-stopped \
+  -p 10.0.1.30:8080:8080 -e EASYPOT_DECOYS_ONLY=true \
+  -v easypot-data:/var/lib/easypot easypot
+
+<span class="c"># 2. Send the decoy paths to it from the nginx you already run</span>
+include /etc/nginx/snippets/easypot-decoys.conf;</code></pre>
+        <p class="pro-note">No DNS change, no extra hop for real visitors, and if EasyPot is ever down the decoy paths just return 404. Rules for nginx, AWS load balancers and Kubernetes, plus a run-it-in-front option for new sites, are in the <a href="docs.html">production guide</a>.</p>
       </div>
     </section>
 

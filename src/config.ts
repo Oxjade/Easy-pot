@@ -5,11 +5,16 @@ export interface Config {
   listen: { host: string; port: number };
   /** Your real app. Everything that isn't a decoy path is forwarded here unchanged. */
   upstream: string;
+  /**
+   * Decoys-only mode: EasyPot sits beside your existing proxy or load balancer, which sends it only
+   * the decoy paths. Nothing is forwarded, no upstream is needed, and any other path gets a 404.
+   */
+  decoysOnly: boolean;
   /** Rewrite the Host header to match upstream instead of passing through the one the client sent. */
   preserveHost: boolean;
   /** How many reverse proxies in front of EasyPot are trusted to append to X-Forwarded-For. */
   trustProxy: boolean | number;
-  /** Where every decoy hit is appended as a JSON line. Empty disables logging. */
+  /** Where every decoy hit is appended as a JSON line. "-" writes to standard output; empty disables logging. */
   logPath: string;
   /** When the hit log passes this size it is moved to <logPath>.1 (replacing any older one) and a new file is started. 0 disables rotation. */
   logMaxBytes: number;
@@ -30,6 +35,7 @@ export class ConfigError extends Error {}
 const defaults: Config = {
   listen: { host: '0.0.0.0', port: 8080 },
   upstream: '',
+  decoysOnly: false,
   preserveHost: false,
   trustProxy: false,
   logPath: './easypot-hits.jsonl',
@@ -63,6 +69,7 @@ export function loadConfig(path = process.env.EASYPOT_CONFIG ?? './easypot.confi
 
   const env = process.env;
   if (env.EASYPOT_UPSTREAM) cfg.upstream = env.EASYPOT_UPSTREAM;
+  if (env.EASYPOT_DECOYS_ONLY) cfg.decoysOnly = env.EASYPOT_DECOYS_ONLY === 'true';
   if (env.EASYPOT_PORT) cfg.listen.port = Number(env.EASYPOT_PORT);
   if (env.EASYPOT_HOST) cfg.listen.host = env.EASYPOT_HOST;
   if (env.EASYPOT_TRUST_PROXY) cfg.trustProxy = /^\d+$/.test(env.EASYPOT_TRUST_PROXY) ? Number(env.EASYPOT_TRUST_PROXY) : env.EASYPOT_TRUST_PROXY === 'true';
@@ -77,7 +84,11 @@ export function loadConfig(path = process.env.EASYPOT_CONFIG ?? './easypot.confi
       throw new ConfigError(`every entry in "decoys" needs an "id", a non-empty "paths" array and a "body" string: ${JSON.stringify(d)}`);
     }
   }
-  if (!cfg.upstream) throw new ConfigError('no upstream set: point EasyPot at your app with EASYPOT_UPSTREAM (or "upstream" in the config file), e.g. http://app:3000');
+  if (cfg.decoysOnly) {
+    if (cfg.upstream) throw new ConfigError('decoys-only mode never forwards traffic, so remove EASYPOT_UPSTREAM (or "upstream"), or turn decoys-only off');
+    return cfg;
+  }
+  if (!cfg.upstream) throw new ConfigError('no upstream set: point EasyPot at your app with EASYPOT_UPSTREAM, or set EASYPOT_DECOYS_ONLY=true if your existing proxy will send it only the decoy paths');
   let u: URL;
   try { u = new URL(cfg.upstream); } catch { throw new ConfigError(`upstream "${cfg.upstream}" is not a URL, e.g. http://app:3000`); }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new ConfigError(`upstream must start with http:// or https://, got "${cfg.upstream}"`);

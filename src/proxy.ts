@@ -11,12 +11,12 @@ import { clientIp } from './util.js';
 const HOP = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade', 'host']);
 
 export class Proxy {
-  private upstream: URL;
+  private upstream: URL | null;
   private agent: http.Agent | https.Agent;
 
   constructor(private cfg: Config, private decoys: DecoyRouter, private logger: HitLogger) {
-    this.upstream = new URL(cfg.upstream);
-    this.agent = this.upstream.protocol === 'https:'
+    this.upstream = cfg.decoysOnly ? null : new URL(cfg.upstream);
+    this.agent = this.upstream?.protocol === 'https:'
       ? new https.Agent({ keepAlive: true, maxSockets: 256 })
       : new http.Agent({ keepAlive: true, maxSockets: 256 });
   }
@@ -49,23 +49,30 @@ export class Proxy {
       return;
     }
 
-    return this.forward(ctx, req, res);
+    if (!this.upstream) {
+      // Decoys-only: the proxy in front should only send decoy paths; anything else is not ours.
+      req.resume();
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(req.method === 'HEAD' ? undefined : 'Not Found');
+      return;
+    }
+    return this.forward(ctx, req, res, this.upstream);
   }
 
-  private forward(ctx: ReqCtx, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  private forward(ctx: ReqCtx, req: IncomingMessage, res: ServerResponse, upstream: URL): Promise<void> {
     return new Promise((resolve, reject) => {
-      const lib = this.upstream.protocol === 'https:' ? https : http;
+      const lib = upstream.protocol === 'https:' ? https : http;
       const headers: http.OutgoingHttpHeaders = {};
       for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k) && v !== undefined) headers[k] = v;
-      if (!this.cfg.preserveHost) headers.host = this.upstream.host;
+      if (!this.cfg.preserveHost) headers.host = upstream.host;
       const prior = req.headers['x-forwarded-for'];
       headers['x-forwarded-for'] = prior ? `${prior}, ${ctx.ip}` : ctx.ip;
       headers['x-forwarded-proto'] = String(req.headers['x-forwarded-proto'] ?? 'http');
       headers['x-real-ip'] = ctx.ip;
 
       const up = lib.request({
-        protocol: this.upstream.protocol, hostname: this.upstream.hostname, port: this.upstream.port || undefined,
-        method: req.method, path: req.url, headers, agent: this.agent, servername: this.upstream.hostname,
+        protocol: upstream.protocol, hostname: upstream.hostname, port: upstream.port || undefined,
+        method: req.method, path: req.url, headers, agent: this.agent, servername: upstream.hostname,
       }, upRes => {
         const outHeaders: http.OutgoingHttpHeaders = {};
         for (const [k, v] of Object.entries(upRes.headers)) if (!HOP.has(k) && v !== undefined) outHeaders[k] = v;

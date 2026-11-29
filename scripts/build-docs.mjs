@@ -25,7 +25,10 @@ function codeAndBold(s) {
   // Code spans first, so **bold** can wrap them; nothing inside a code span is formatted.
   const code = [];
   const marked = s.replace(/`([^`]+)`/g, (_, c) => { code.push(`<code>${esc(c)}</code>`); return `\u0001${code.length - 1}\u0001`; });
-  return esc(marked).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\u0001(\d+)\u0001/g, (_, n) => code[Number(n)]);
+  return esc(marked)
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*\w])\*([^*\s][^*]*?)\*(?![*\w])/g, '$1<em>$2</em>')
+    .replace(/\u0001(\d+)\u0001/g, (_, n) => code[Number(n)]);
 }
 
 function inline(s) {

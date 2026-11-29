@@ -14,18 +14,22 @@ This is the free, open-source, self-hosted tool. It does one job: create and ser
 
 ## Run it in production
 
-On a server with Docker, with your domain's DNS pointing at it:
+**Beside your existing setup** (recommended for live sites). Nothing about your infrastructure changes: run EasyPot anywhere on your private network, then add one rule to the nginx, load balancer or ingress you already have, sending only the decoy paths to it.
 
 ```bash
-git clone https://github.com/Oxjade/Easy-pot.git
-cd Easy-pot/deploy/protect
-cp .env.example .env     # set DOMAINS (your domain) and UPSTREAM (your app's private address)
-docker compose up -d
+git clone https://github.com/Oxjade/Easy-pot.git && cd Easy-pot
+docker build -t easypot .
+docker run -d --name easypot --restart unless-stopped \
+  -p 10.0.1.30:8080:8080 \
+  -e EASYPOT_DECOYS_ONLY=true -e EASYPOT_TRUST_PROXY=1 \
+  -v easypot-data:/var/lib/easypot easypot
 ```
 
-That puts Caddy (automatic HTTPS) in front of EasyPot, in front of your app. The built-in decoys are live on the first request; real pages on your site at the same paths are detected at startup and left alone.
+Then, for nginx, include [`deploy/nginx/easypot-decoys.conf`](deploy/nginx/easypot-decoys.conf) in your `server {}` block. Real traffic never touches EasyPot, and if it's ever down, the decoy paths just return 404.
 
-**Read the [production guide](docs/SELF_HOSTING.md)** before pointing real traffic at it. It covers the three common setups (app in Docker Compose, app on another server, app on the same server), locking down your app so nobody can go around EasyPot, running behind Cloudflare, custom decoys, updates and troubleshooting. The same guide is on the website's Docs page.
+**In front of your app**, for new or small sites: [`deploy/protect`](deploy/protect) runs Caddy (automatic HTTPS) in front of EasyPot in front of your app. Point your domain at the server, set your app's address in `.env`, `docker compose up -d`.
+
+**Read the [production guide](docs/SELF_HOSTING.md)** for both, step by step: nginx, AWS load balancers and Kubernetes; Docker Compose and single-server setups; Cloudflare; custom decoys; updates and troubleshooting. The same guide is on the website's Docs page.
 
 ## Configuration
 
@@ -33,9 +37,10 @@ Everything can be set with environment variables, or in `easypot.config.json` (s
 
 | Variable | Config key | Default | |
 |---|---|---|---|
-| `EASYPOT_UPSTREAM` | `upstream` | *(required)* | Your app, e.g. `http://app:3000` |
+| `EASYPOT_UPSTREAM` | `upstream` | *(required in front of your app)* | Your app, e.g. `http://app:3000` |
+| `EASYPOT_DECOYS_ONLY` | `decoysOnly` | `false` | Beside your existing proxy: answer decoys only, 404 everything else, no upstream |
 | `EASYPOT_TRUST_PROXY` | `trustProxy` | `false` | Number of proxies in front of EasyPot that append to `X-Forwarded-For` |
-| `EASYPOT_LOG_PATH` | `logPath` | `/var/lib/easypot/easypot-hits.jsonl` in Docker | Where decoy hits are written |
+| `EASYPOT_LOG_PATH` | `logPath` | `/var/lib/easypot/easypot-hits.jsonl` in Docker | Where decoy hits are written; `-` for standard output |
 | `EASYPOT_LOG_MAX_MB` | `logMaxBytes` | 50 MB | Rotate the hit log to `.1` past this size |
 | `EASYPOT_EXCLUDE` | `exclude` | none | Comma-separated paths that always reach your app |
 | `EASYPOT_PORT` | `listen.port` | `8080` | Port for traffic |

@@ -12,7 +12,8 @@ export class HitLogger {
   private size = 0;
 
   constructor(private path: string, private maxBytes = 0) {
-    this.queue = path
+    // "-" writes to standard output, for platforms that collect container output (Kubernetes, ECS, ...).
+    this.queue = path && path !== '-'
       ? mkdir(dirname(path), { recursive: true }).then(() => stat(path)).then(s => { this.size = s.size; }, () => { this.size = 0; })
       : Promise.resolve();
   }
@@ -20,6 +21,7 @@ export class HitLogger {
   log(hit: Hit): void {
     if (!this.path) return;
     const line = JSON.stringify(hit) + '\n';
+    if (this.path === '-') { process.stdout.write(line); return; }
     const bytes = Buffer.byteLength(line);
     this.queue = this.queue.then(async () => {
       if (this.maxBytes && this.size + bytes > this.maxBytes && this.size > 0) {
