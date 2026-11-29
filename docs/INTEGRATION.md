@@ -89,7 +89,7 @@ Each pod keeps its own state, so a visitor blocked by one replica isn't yet bloc
 | Wazuh | JSON event log read by the Wazuh agent, plus EasyPot's rules (levels 10–14, MITRE-tagged) | [integrations/README.md](../integrations/README.md#wazuh) |
 | Splunk, Elastic, Graylog | Syslog, JSON format | `integrations.syslog` with `"format": "json"` |
 | Microsoft Sentinel, QRadar, ArcSight | Syslog, CEF format | `integrations.syslog` with `"format": "cef"` |
-| Slack | Webhook, one alert per visitor per signal every 10 minutes | `integrations.webhooks` with `"type": "slack"` |
+| Slack | One report per attacking IP: every request it made and what EasyPot did, decoys taken, fake secrets handed out, what it said about itself | `integrations.webhooks` with `"type": "slack"` |
 | SOAR (Tines, Shuffle, XSOAR, TheHive) | Generic webhook carrying the same JSON record as the log | `integrations.webhooks` with `"type": "generic"` |
 | MISP, OpenCTI | STIX 2.1 bundle of blocked addresses | `/feeds/stix.json` |
 

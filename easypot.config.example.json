@@ -43,7 +43,10 @@
     "fileLog": { "enabled": true, "path": "/var/lib/easypot/events.jsonl", "minSeverity": "low" },
     "syslog": { "enabled": false, "host": "siem.internal", "port": 514, "protocol": "udp", "format": "json", "minSeverity": "low" },
     "webhooks": [
-      { "url": "https://hooks.slack.com/services/XXX/YYY/ZZZ", "type": "slack", "minSeverity": "high" }
-    ]
+      { "url": "https://hooks.slack.com/services/XXX/YYY/ZZZ", "type": "slack", "minSeverity": "medium", "report": "sessions" }
+    ],
+    "sessionQuietSeconds": 45,
+    "sessionMaxMinutes": 10,
+    "dashboardUrl": ""
   }
 }

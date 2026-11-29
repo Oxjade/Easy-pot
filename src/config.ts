@@ -17,6 +17,11 @@ export interface WebhookConfig {
   url: string;
   type: 'generic' | 'slack';
   minSeverity: Severity;
+  /**
+   * events: one message per detection. sessions: one report per attacking IP with everything it
+   * touched, sent when it goes quiet. both. Default: sessions for Slack, events for generic.
+   */
+  report?: 'events' | 'sessions' | 'both';
 }
 
 export interface Config {
@@ -49,6 +54,12 @@ export interface Config {
     syslog: SyslogConfig;
     fileLog: { enabled: boolean; path: string; minSeverity: Severity };
     webhooks: WebhookConfig[];
+    /** Per-IP reports go out once an IP has been quiet this long. */
+    sessionQuietSeconds: number;
+    /** ...or at least this often while a long scan is still running. */
+    sessionMaxMinutes: number;
+    /** Linked from reports, e.g. https://easypot.internal:8081 (leave empty to omit). */
+    dashboardUrl: string;
   };
   /**
    * Public attack range: visitors point their own AI agents at this instance and watch a live
@@ -102,6 +113,9 @@ const defaults: Config = {
     // An empty path means <dataDir>/events.jsonl, so EASYPOT_DATA_DIR moves the event log too.
     fileLog: { enabled: true, path: '', minSeverity: 'low' },
     webhooks: [],
+    sessionQuietSeconds: 45,
+    sessionMaxMinutes: 10,
+    dashboardUrl: '',
   },
   playground: {
     enabled: false, host: '0.0.0.0', port: 8082, targetUrl: '', builtinTarget: true,

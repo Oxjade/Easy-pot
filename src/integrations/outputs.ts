@@ -10,6 +10,12 @@ import { SEVERITY_RANK } from '../types.js';
 
 const atLeast = (s: Severity, min: Severity) => SEVERITY_RANK[s] >= SEVERITY_RANK[min];
 
+/** Slack mrkdwn: attacker-controlled text must not create mentions (<!channel>) or links. */
+export const slackSafe = (s: unknown, max = 300) => String(s ?? '').slice(0, max).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** Default: one report per attacking IP for Slack, one message per detection for generic webhooks. */
+export const reportMode = (h: WebhookConfig) => h.report ?? (h.type === 'slack' ? 'sessions' : 'events');
+
 /** MITRE ATT&CK technique per signal — lets SIEMs group EasyPot alerts with the rest of their detections. */
 export const MITRE: Record<string, { id: string; tactic: string }> = {
   decoy_secret_file: { id: 'T1552.001', tactic: 'Credential Access' },
@@ -91,7 +97,7 @@ class Webhooks {
   }
   async send(e: EasyPotEvent): Promise<void> {
     for (const h of this.hooks) {
-      if (!atLeast(e.severity, h.minSeverity)) continue;
+      if (reportMode(h) === 'sessions' || !atLeast(e.severity, h.minSeverity)) continue;
       // One alert per visitor per signal per 10 minutes.
       const key = `${h.url}|${e.actorId}|${e.signal}`;
       if (Date.now() - (this.last.get(key) ?? 0) < 600_000) continue;
@@ -104,14 +110,15 @@ class Webhooks {
   private slack(e: EasyPotEvent) {
     const icon = { info: '⚪', low: '🔵', medium: '🟡', high: '🟠', critical: '🔴' }[e.severity];
     const d = e.detail as Record<string, unknown>;
-    const extra = d.selfReportedClient ? `\n*Self-reported agent:* ${d.selfReportedClient} — ${d.selfReportedTask ?? ''}` :
-      d.kind ? `\n*Stolen credential used:* ${d.kind} (planted in ${d.plantedIn})` :
-      d.category ? `\n*Category:* ${d.category}` : '';
+    // Agent names, paths and categories are attacker-controlled: escape so they can't ping the channel or add links.
+    const extra = d.selfReportedClient ? `\n*Self-reported agent:* ${slackSafe(d.selfReportedClient)} — ${slackSafe(d.selfReportedTask)}` :
+      d.kind ? `\n*Stolen credential used:* ${slackSafe(d.kind)} (planted in ${slackSafe(d.plantedIn)})` :
+      d.category ? `\n*Category:* ${slackSafe(d.category)}` : '';
     return {
       text: `${icon} EasyPot [${this.siteName}] ${e.signal} from ${e.ip}`,
       blocks: [{ type: 'section', text: { type: 'mrkdwn', text:
         `${icon} *${e.signal.replace(/_/g, ' ')}* on *${this.siteName}*\n*Source:* \`${e.ip}\` (${e.actorClass}, score ${e.score})\n` +
-        `*Request:* \`${e.method} ${e.path.slice(0, 200)}\`\n*Action:* ${e.action}${extra}` } }],
+        `*Request:* \`${slackSafe(e.method, 10)} ${slackSafe(e.path, 200).replace(/`/g, 'ˋ')}\`\n*Action:* ${e.action}${extra}` } }],
     };
   }
 }

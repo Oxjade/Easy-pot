@@ -9,6 +9,7 @@ import { BUILTIN_DECOYS, DecoyRouter, loadCvePack } from './decoys/index.js';
 import { Proxy } from './proxy.js';
 import { startAdmin } from './admin/server.js';
 import { wireOutputs } from './integrations/outputs.js';
+import { SessionReporter } from './integrations/sessions.js';
 import { Runs } from './playground/runs.js';
 import { startPlayground } from './playground/server.js';
 import { startTarget } from './playground/target.js';
@@ -52,6 +53,7 @@ async function main(): Promise<void> {
   const engine = new Engine(cfg, store);
   const detectors = new Detectors();
   const tokens = new Honeytokens(store, cfg.siteName);
+  const sessions = new SessionReporter(cfg, engine, tokens);
   const decoys = new DecoyRouter([...BUILTIN_DECOYS, ...loadCvePack(cfg.decoys.cvePack)], cfg.stack, cfg.decoys.exclude);
   wireOutputs(cfg, engine);
 
@@ -74,6 +76,7 @@ async function main(): Promise<void> {
 
   const shutdown = () => {
     console.log('[easypot] shutting down');
+    sessions.flushAll();
     server.close();
     admin.close();
     playground?.close();
