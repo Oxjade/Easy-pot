@@ -5,9 +5,9 @@ This guide takes you from an empty server to EasyPot running in front of your li
 **What you'll have at the end**
 
 ```text
- internet ──HTTPS──▶ Caddy ──▶ EasyPot ──▶ your app
-                                  │
-                                  └─ /.env, /.git/config, /admin, … answered with fakes and logged
+internet ─HTTPS─▶ Caddy ─▶ EasyPot ─▶ your app
+                              │
+                              └─ /.env, /admin, … get fakes, logged
 ```
 
 - [Before you start](#before-you-start)

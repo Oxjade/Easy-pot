@@ -171,15 +171,18 @@ const html = `<!DOCTYPE html>
 </head>
 <body>
   <a class="skip" href="#guide">Skip to content</a>
-  <header class="nav scrolled" id="nav">
-    <div class="wrap nav-inner">
+  <header class="nav" id="nav">
+    <div class="nav-shell">
       <a class="brand" href="./" aria-label="EasyPot home"><span class="chip-mini">${icon}</span><span>EasyPot</span></a>
-      <nav class="nav-links" aria-label="Sections">
+      <nav class="nav-links" id="nav-links" aria-label="Main">
         <a href="./#how">How it works</a>
         <a href="docs.html" aria-current="page">Docs</a>
         <a href="./#pricing">Pricing</a>
       </nav>
-      <a class="btn btn-line btn-sm" href="https://github.com/Oxjade/Easy-pot" rel="noopener"><svg class="icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M16,2a14,14,0,0,0-4.43,27.28c.7.13,1-.3,1-.67s0-1.21,0-2.38c-3.89.84-4.71-1.88-4.71-1.88A3.71,3.71,0,0,0,6.24,22.3c-1.27-.86.1-.85.1-.85A2.94,2.94,0,0,1,8.48,22.9a3,3,0,0,0,4.08,1.16,2.93,2.93,0,0,1,.88-1.87c-3.1-.36-6.37-1.56-6.37-6.92a5.4,5.4,0,0,1,1.44-3.76,5,5,0,0,1,.14-3.7s1.17-.38,3.85,1.43a13.3,13.3,0,0,1,7,0c2.67-1.81,3.84-1.43,3.84-1.43a5,5,0,0,1,.14,3.7,5.4,5.4,0,0,1,1.44,3.76c0,5.38-3.27,6.56-6.39,6.91a3.33,3.33,0,0,1,.95,2.59c0,1.87,0,3.38,0,3.84s.25.81,1,.67A14,14,0,0,0,16,2Z"/></svg><span>GitHub</span></a>
+      <div class="nav-actions">
+        <a class="btn btn-line btn-sm" href="https://github.com/Oxjade/Easy-pot" rel="noopener"><svg class="icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M16,2a14,14,0,0,0-4.43,27.28c.7.13,1-.3,1-.67s0-1.21,0-2.38c-3.89.84-4.71-1.88-4.71-1.88A3.71,3.71,0,0,0,6.24,22.3c-1.27-.86.1-.85.1-.85A2.94,2.94,0,0,1,8.48,22.9a3,3,0,0,0,4.08,1.16,2.93,2.93,0,0,1,.88-1.87c-3.1-.36-6.37-1.56-6.37-6.92a5.4,5.4,0,0,1,1.44-3.76,5,5,0,0,1,.14-3.7s1.17-.38,3.85,1.43a13.3,13.3,0,0,1,7,0c2.67-1.81,3.84-1.43,3.84-1.43a5,5,0,0,1,.14,3.7,5.4,5.4,0,0,1,1.44,3.76c0,5.38-3.27,6.56-6.39,6.91a3.33,3.33,0,0,1,.95,2.59c0,1.87,0,3.38,0,3.84s.25.81,1,.67A14,14,0,0,0,16,2Z"/></svg><span>GitHub</span></a>
+        <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links" aria-label="Open menu"><span></span><span></span></button>
+      </div>
     </div>
   </header>
 
@@ -200,6 +203,7 @@ const html = `<!DOCTYPE html>
     </div>
   </footer>
 
+  <script src="nav.js" defer></script>
   <script>
     // Copy buttons on code blocks, and highlight the section you're reading in the sidebar.
     document.querySelectorAll('.doc-code:not([data-lang="text"])').forEach(function (pre) {

@@ -56,15 +56,41 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--white); outline
 .btn-ghost:hover { border-color: rgba(255, 255, 255, .35); }
 
 /* nav */
-.nav { position: fixed; top: 0; left: 0; right: 0; z-index: 30; padding-top: env(safe-area-inset-top, 0px); transition: background-color .3s var(--ease), border-color .3s var(--ease); border-bottom: 1px solid transparent; }
-.nav.scrolled { background: rgba(7, 7, 7, .78); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-bottom-color: var(--line); }
-.nav-inner { display: flex; align-items: center; gap: 36px; height: 68px; }
+/* A transparent full-width bar at the top of the page that tightens into a floating glass pill as
+   you scroll, slips out of the way while you read down a long page, and returns when you scroll up. */
+.nav { position: fixed; top: 0; left: 0; right: 0; z-index: 40; padding: calc(env(safe-area-inset-top, 0px) + 12px) max(var(--gutter), env(safe-area-inset-right, 0px)) 0 max(var(--gutter), env(safe-area-inset-left, 0px)); pointer-events: none; }
+.nav-shell { pointer-events: auto; position: relative; display: flex; align-items: center; gap: 20px; width: 100%; max-width: 1200px; height: 64px; margin: 0 auto; padding: 0 10px 0 14px;
+  border: 1px solid transparent; border-radius: 22px; background: rgba(12, 12, 12, 0);
+  transition: max-width .6s var(--ease), height .45s var(--ease), border-radius .45s var(--ease), background-color .35s var(--ease), border-color .35s var(--ease), box-shadow .45s var(--ease), transform .5s var(--ease); }
+.nav.is-compact .nav-shell, .nav.is-open .nav-shell { max-width: 780px; height: 54px; border-radius: 999px; background: rgba(16, 16, 16, .72); border-color: rgba(255, 255, 255, .1);
+  backdrop-filter: blur(18px) saturate(150%); -webkit-backdrop-filter: blur(18px) saturate(150%); box-shadow: 0 12px 40px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .06); }
+.nav.is-hidden .nav-shell { transform: translateY(calc(-100% - 24px)); }
+.nav .chip-mini { transition: width .45s var(--ease), height .45s var(--ease), border-radius .45s var(--ease); }
+.nav.is-compact .chip-mini { width: 28px; height: 28px; border-radius: 8px; }
+.nav-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.nav.is-compact .nav-actions .btn-sm { height: 36px; border-radius: 999px; }
+.nav-toggle { display: none; position: relative; width: 40px; height: 40px; border-radius: 999px; border: 1px solid var(--line-2); background: rgba(255, 255, 255, .03); cursor: pointer; }
+.nav-toggle span { position: absolute; left: 12px; right: 12px; height: 1.5px; border-radius: 2px; background: var(--white); transition: transform .35s var(--ease), top .35s var(--ease); }
+.nav-toggle span:first-child { top: 15px; }
+.nav-toggle span:last-child { top: 23px; }
+.nav.is-open .nav-toggle span:first-child { top: 19px; transform: rotate(45deg); }
+.nav.is-open .nav-toggle span:last-child { top: 19px; transform: rotate(-45deg); }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
 .chip-mini { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px; background: linear-gradient(180deg, #262626, #0d0d0d); border: 1px solid rgba(255, 255, 255, .16); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14); }
 .chip-mini .mark { width: 17px; height: 17px; }
-.nav-links { display: flex; gap: 30px; margin-left: auto; font-size: 14.5px; color: var(--ash); }
-.nav-links a { transition: color .2s; }
-.nav-links a:hover, .nav-links a[aria-current] { color: var(--white); }
+.nav-links { display: flex; gap: 2px; margin-left: auto; font-size: 14.5px; color: var(--ash); }
+.nav-links a { padding: 8px 13px; border-radius: 999px; transition: color .2s, background-color .2s; }
+.nav-links a:hover { color: var(--white); background: rgba(255, 255, 255, .05); }
+.nav-links a.is-active, .nav-links a[aria-current] { color: var(--white); background: rgba(255, 255, 255, .08); }
+.nav-links a:focus-visible, .nav-toggle:focus-visible { outline: 2px solid var(--white); outline-offset: 2px; }
+@media (max-width: 860px) {
+  .nav-toggle { display: block; }
+  .nav-links { position: absolute; top: calc(100% + 10px); left: 0; right: 0; flex-direction: column; gap: 2px; margin: 0; padding: 8px; border-radius: 20px;
+    background: #121212; border: 1px solid rgba(255, 255, 255, .1); box-shadow: 0 24px 60px rgba(0, 0, 0, .7);
+    opacity: 0; visibility: hidden; transform: translateY(-8px) scale(.98); transform-origin: top center; transition: opacity .2s var(--ease), transform .3s var(--ease), visibility 0s linear .3s; }
+  .nav.is-open .nav-links { opacity: 1; visibility: visible; transform: none; transition: opacity .2s var(--ease), transform .3s var(--ease), visibility 0s; }
+  .nav-links a { padding: 13px 16px; font-size: 16px; border-radius: 14px; color: #d6d6d6; }
+}
 
 /* hero */
 .hero { position: relative; padding-bottom: 24px; }
@@ -226,8 +252,6 @@ h3 { font-size: 18px; font-weight: 500; letter-spacing: -.01em; }
 
 /* responsive */
 @media (max-width: 980px) {
-  .nav-links { display: none; }
-  .nav-inner .btn { margin-left: auto; }
   .integrate, .demo { grid-template-columns: minmax(0, 1fr); gap: 44px; }
   .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 20px; }
   .plans { grid-template-columns: minmax(0, 1fr); max-width: 520px; }
@@ -240,7 +264,8 @@ h3 { font-size: 18px; font-weight: 500; letter-spacing: -.01em; }
   .hero-chip .mark { width: 38px; height: 38px; }
   .hero-copy { grid-template-columns: minmax(0, 1fr); margin-top: -40px; }
   .hero-cta .btn { flex: 1; }
-  .nav-inner .btn span { display: none; }
+  .nav-actions .btn span { display: none; }
+  .nav-actions .btn-sm { width: 40px; padding: 0; border-radius: 999px; }
   .steps { grid-template-columns: minmax(0, 1fr); }
   .node text, .core text { font-size: 24px; }
   /* phones: orbs and beam on top, then the box, then the description, all in flow */
@@ -266,6 +291,7 @@ h3 { font-size: 18px; font-weight: 500; letter-spacing: -.01em; }
 }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
+  .nav-shell, .nav .chip-mini, .nav-links, .nav-toggle span { transition: none !important; }
   .orb { animation: none; }
   .js .log li { opacity: 1; transform: none; }
   *, *::before, *::after { transition: none !important; animation: none !important; }
