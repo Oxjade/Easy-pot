@@ -5,9 +5,9 @@
 #   3. docker compose up -d
 #
 # Caddy gets a certificate for each hostname as soon as its DNS resolves here, and EasyPot starts
-# protecting on the first request. It works out your stack (WordPress, Next.js, Laravel...) by itself.
+# serving its decoys on the first request.
 #   https://$DOMAINS         your site, through EasyPot
-#   127.0.0.1:8081           dashboard, from the server itself only (use an SSH tunnel)
+#   127.0.0.1:8081           health check, from the server itself only
 services:
   caddy:
     image: caddy:2.8
@@ -33,15 +33,10 @@ services:
     environment:
       NODE_ENV: production
       EASYPOT_UPSTREAM: ${UPSTREAM:?set UPSTREAM in .env}
-      EASYPOT_DECOY_HOSTS: ${DECOY_HOSTS:-}
-      EASYPOT_SITE_NAME: ${SITE_NAME:-My site}
-      EASYPOT_SLACK_WEBHOOK: ${SLACK_WEBHOOK:-}
-      EASYPOT_TOKEN_TRAP: ${TOKEN_TRAP:-false}
       # Caddy is the one proxy in front; it replaces any X-Forwarded-For the client sends.
       EASYPOT_TRUST_PROXY: "1"
-      EASYPOT_SECRET: ${EASYPOT_SECRET:?set EASYPOT_SECRET in .env}
-      EASYPOT_ADMIN_TOKEN: ${EASYPOT_ADMIN_TOKEN:?set EASYPOT_ADMIN_TOKEN in .env}
-      EASYPOT_FEED_TOKEN: ${EASYPOT_FEED_TOKEN:?set EASYPOT_FEED_TOKEN in .env}
+      EASYPOT_HEALTH_HOST: "0.0.0.0"
+      EASYPOT_LOG_PATH: /var/lib/easypot/easypot-hits.jsonl
     # Lets UPSTREAM=http://host.docker.internal:3000 reach an app running on this same server.
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -49,6 +44,10 @@ services:
       - "127.0.0.1:8081:8081"
     volumes:
       - easypot-data:/var/lib/easypot
+      # To add your own decoy endpoints: write easypot.config.json next to this file (see
+      # ../../easypot.config.example.json), uncomment the line below, and set
+      # EASYPOT_CONFIG: /etc/easypot/easypot.config.json above.
+      # - ./easypot.config.json:/etc/easypot/easypot.config.json:ro
 
 volumes:
   caddy-data:

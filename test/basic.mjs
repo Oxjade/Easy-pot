@@ -1,0 +1,106 @@
+// End-to-end test for the free decoy server: config loading, built-in and custom decoys, hit
+// logging, forwarding, trustProxy, and the health check. Run with `npm test`.
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+
+const UP = 39700, PX = 39701, HEALTH = 39702;
+const dir = mkdtempSync(join(tmpdir(), 'easypot-basic-'));
+
+// The real app behind EasyPot.
+const site = http.createServer((req, res) => {
+  const p = new URL(req.url, 'http://x').pathname;
+  if (p === '/') { res.writeHead(200, { 'content-type': 'text/plain', 'x-from': 'real-app' }); return res.end('hello from the real app'); }
+  if (p === '/echo-ip') { res.writeHead(200, { 'content-type': 'text/plain' }); return res.end(req.headers['x-forwarded-for'] ?? ''); }
+  res.writeHead(404); res.end('not found');
+}).listen(UP);
+
+const logPath = join(dir, 'hits.jsonl');
+writeFileSync(join(dir, 'cfg.json'), JSON.stringify({
+  listen: { host: '127.0.0.1', port: PX }, upstream: `http://127.0.0.1:${UP}`, trustProxy: 1,
+  logPath, health: { host: '127.0.0.1', port: HEALTH },
+  decoys: [{ id: 'custom-config', paths: ['/config.json'], contentType: 'application/json', status: 200, body: '{"fake":true}' },
+    { id: 'internal-api', paths: ['/api/internal/*'], status: 401, contentType: 'application/json', body: '{"error":"unauthorized"}' }],
+}));
+
+const proc = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'dist/index.js'], { env: { ...process.env, EASYPOT_CONFIG: join(dir, 'cfg.json') }, stdio: ['ignore', 'pipe', 'pipe'] });
+let log = '';
+proc.stdout.on('data', d => { log += d; });
+proc.stderr.on('data', d => { log += d; });
+
+const req = async (path, headers = {}) => {
+  const r = await fetch(`http://127.0.0.1:${PX}${path}`, { headers: { 'x-forwarded-for': '203.0.113.5', ...headers } });
+  return { status: r.status, headers: r.headers, text: await r.text() };
+};
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const hits = () => existsSync(logPath) ? readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : [];
+
+let passed = 0;
+async function step(name, fn) {
+  try { await fn(); passed++; console.log(`  ✔ ${name}`); }
+  catch (e) { console.log(`  ✘ ${name}\n    ${e.message}`); console.log(log.split('\n').slice(-15).join('\n')); cleanup(1); }
+}
+function cleanup(code) { proc.kill(); site.close(); process.exit(code); }
+for (let i = 0; i < 50 && !log.includes('protecting'); i++) await wait(100);
+console.log('EasyPot basic decoy server');
+
+await step('starts up and reports how many decoys are active', async () => {
+  assert.match(log, /protecting http:\/\/127\.0\.0\.1:39700 on http:\/\/127\.0\.0\.1:39701/);
+  assert.match(log, /\d+ decoy\(s\) active, logging hits to/);
+});
+
+await step('a path with no decoy is forwarded to the real app untouched', async () => {
+  const r = await req('/');
+  assert.equal(r.status, 200);
+  assert.equal(r.text, 'hello from the real app');
+  assert.equal(r.headers.get('x-from'), 'real-app');
+});
+
+await step('a built-in decoy (.env) is served instead of reaching the app, and logged', async () => {
+  const r = await req('/.env', { 'user-agent': 'curl/8' });
+  assert.equal(r.status, 200);
+  assert.match(r.text, /DB_PASSWORD=/);
+  assert.match(r.text, /AWS_ACCESS_KEY_ID=AKIA/);
+  assert.equal(r.headers.get('x-from'), null, 'must never reach the real app');
+  await wait(150);
+  const h = hits().find(h => h.decoy === 'env-file');
+  assert.ok(h, 'no hit logged');
+  assert.equal(h.ip, '203.0.113.5');
+  assert.equal(h.path, '/.env');
+  assert.equal(h.user_agent, 'curl/8');
+});
+
+await step('a custom decoy from the config file is served with its own status and body', async () => {
+  const r = await req('/config.json');
+  assert.equal(r.status, 200);
+  assert.deepEqual(JSON.parse(r.text), { fake: true });
+});
+
+await step('a prefix decoy ("/api/internal/*") matches anything underneath it', async () => {
+  assert.equal((await req('/api/internal/users')).status, 401);
+  assert.equal((await req('/api/internal/keys/1')).status, 401);
+  assert.equal((await req('/api/internal')).status, 404, 'the prefix itself is not matched');
+});
+
+await step('every other path still reaches the real app, including a 404', async () => {
+  const r = await req('/nope');
+  assert.equal(r.status, 404);
+  assert.equal(r.text, 'not found');
+});
+
+await step('trustProxy reads the client address from X-Forwarded-For, not blindly', async () => {
+  const r = await req('/echo-ip', { 'x-forwarded-for': '198.51.100.9' });
+  assert.match(r.text, /198\.51\.100\.9/);
+});
+
+await step('the health check answers on its own port with no other data', async () => {
+  const r = await fetch(`http://127.0.0.1:${HEALTH}/`);
+  assert.equal(r.status, 200);
+  assert.equal(await r.text(), 'ok');
+});
+
+console.log(`\n${passed} passed`);
+cleanup(0);

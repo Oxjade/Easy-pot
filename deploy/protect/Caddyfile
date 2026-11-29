@@ -1,5 +1,4 @@
 # Every hostname in DOMAINS gets automatic HTTPS and goes through EasyPot.
-# EasyPot decides per hostname: DECOY_HOSTS get the built-in fake app, the rest reach UPSTREAM.
 {$DOMAINS} {
 	reverse_proxy easypot:8080
 }

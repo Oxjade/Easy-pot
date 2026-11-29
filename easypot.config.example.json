@@ -1,55 +1,30 @@
 {
   "listen": { "host": "0.0.0.0", "port": 8080 },
+
   "upstream": "http://127.0.0.1:3000",
-  "decoyHosts": [],
-  "preserveHost": true,
-  "trustProxy": false,
-  "siteName": "Acme",
-  "stack": ["auto"],
+  "preserveHost": false,
 
-  "secret": "CHANGE-ME-long-random-string",
-  "dataDir": "/var/lib/easypot",
+  "trustProxy": 1,
 
-  "admin": {
-    "host": "127.0.0.1",
-    "port": 8081,
-    "token": "CHANGE-ME-admin-token",
-    "feedToken": "CHANGE-ME-feed-token"
-  },
+  "logPath": "./easypot-hits.jsonl",
 
-  "decoys": {
-    "enabled": true,
-    "exclude": [],
-    "probeUpstream": true,
-    "cvePack": "./rules/cve-pack.json",
-    "advertise": []
-  },
+  "useBuiltinDecoys": true,
 
-  "tripwires": {
-    "enabled": true,
-    "canaryPrefix": "/.well-known/agent-registration",
-    "hiddenLinkPath": "/internal/ops/export",
-    "labyrinthPrefix": "/docs/archive"
-  },
+  "decoys": [
+    {
+      "id": "backup-zip",
+      "paths": ["/site-backup.zip", "/www-backup.zip"],
+      "contentType": "text/plain",
+      "body": "Not a real archive."
+    },
+    {
+      "id": "internal-api",
+      "paths": ["/api/internal/*"],
+      "status": 401,
+      "contentType": "application/json",
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
 
-  "thresholds": { "tarpit": 30, "labyrinth": 55, "block": 80 },
-  "autoBlock": true,
-  "halfLifeMinutes": 30,
-  "blockTtlMinutes": 1440,
-  "blockMode": "403",
-  "tarpitMs": { "min": 1500, "max": 8000 },
-  "tokenTrap": { "enabled": false, "minutes": 15, "dripBytesPerSecond": 2048, "maxConcurrentDrips": 100 },
-
-  "allowlist": { "ips": [], "cidrs": ["10.0.0.0/8"] },
-
-  "integrations": {
-    "fileLog": { "enabled": true, "path": "/var/lib/easypot/events.jsonl", "minSeverity": "low" },
-    "syslog": { "enabled": false, "host": "siem.internal", "port": 514, "protocol": "udp", "format": "json", "minSeverity": "low" },
-    "webhooks": [
-      { "url": "https://hooks.slack.com/services/XXX/YYY/ZZZ", "type": "slack", "minSeverity": "medium", "report": "sessions", "minLevel": 2 }
-    ],
-    "sessionQuietSeconds": 45,
-    "sessionMaxMinutes": 10,
-    "dashboardUrl": ""
-  }
+  "health": { "host": "127.0.0.1", "port": 8081 }
 }
