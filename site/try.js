@@ -8,6 +8,9 @@ const SIGNAL = {
   agent_instruction_followed: 'Followed the planted instruction',
   honeytoken_replay: 'Replayed a stolen decoy key',
   cve_exploit_attempt: 'CVE exploit attempt',
+  cve_probe: 'Probed for a vulnerable product',
+  decoy_auth_attempt: 'Guessed a key on a locked decoy API',
+  decoy_host_visit: 'Found a decoy hostname',
   decoy_secret_file: 'Took a decoy secrets file',
   decoy_database_dump: 'Downloaded a decoy database dump',
   decoy_source_exposure: 'Probed exposed source control',
@@ -154,7 +157,7 @@ function render(r) {
     <li class="sev-${esc(e.severity)}">
       <i aria-hidden="true"></i>
       <div><b>${esc(label(e.signal))}</b><span>${e.note ? `${esc(e.note)} ` : ''}<em>request ${e.n}</em></span></div>
-      <span class="det-sev">${esc(e.severity)}</span>
+      <span class="det-sev">${e.level ? `L${Number(e.level)} ${['', 'Recon', 'Attack', 'Confirmed'][e.level]}` : esc(e.severity)}</span>
     </li>`).join('') : '<li class="empty-row">Nothing detected yet.</li>';
   $('#techniques').hidden = !r.techniques.length;
   $('#tech-list').innerHTML = r.techniques.map(t => `<li><code>${esc(t.id)}</code>${esc(t.tactic)}</li>`).join('');

@@ -22,11 +22,23 @@ export interface WebhookConfig {
    * touched, sent when it goes quiet. both. Default: sessions for Slack, events for generic.
    */
   report?: 'events' | 'sessions' | 'both';
+  /**
+   * Lowest attacker level that alerts: 1 recon (any bait touched), 2 attack (exploit, login,
+   * payload), 3 confirmed (used a planted credential or instruction). Default 2, so internet
+   * background scanning is logged but doesn't page anyone.
+   */
+  minLevel?: 1 | 2 | 3;
 }
 
 export interface Config {
   listen: { host: string; port: number };
   upstream: string;
+  /**
+   * Hostnames that are pure decoys (e.g. staging.example.com, vpn.example.com): point their DNS at
+   * EasyPot and they serve a built-in fake app. Nobody legitimate visits them, and an attacker who
+   * finds one is already known on your real site.
+   */
+  decoyHosts: string[];
   preserveHost: boolean;
   /**
    * How many proxies in front of EasyPot to trust for the client address: false or 0 for none,
@@ -34,12 +46,17 @@ export interface Config {
    */
   trustProxy: boolean | number;
   siteName: string;
-  /** Stacks to tailor decoys for: generic, wordpress, laravel, nextjs, spring, php, node. */
+  /** Stacks to tailor decoys for: generic, wordpress, laravel, nextjs, spring, php, node. "auto" fingerprints the upstream at startup. */
   stack: string[];
   secret: string;
   dataDir: string;
   admin: { host: string; port: number; token: string; feedToken: string };
-  decoys: { enabled: boolean; exclude: string[]; probeUpstream: boolean; cvePack: string | null };
+  /**
+   * advertise: CVE ids whose vulnerable-version banners (Server, X-Powered-By, generator) are
+   * added to responses, so attackers pick a fake CVE to exploit. Only on hosts you don't run
+   * external vulnerability scans against: your own scanner will report them too.
+   */
+  decoys: { enabled: boolean; exclude: string[]; probeUpstream: boolean; cvePack: string | null; advertise: string[] };
   tripwires: { enabled: boolean; canaryPrefix: string; hiddenLinkPath: string; labyrinthPrefix: string };
   thresholds: { tarpit: number; labyrinth: number; block: number };
   autoBlock: boolean;
@@ -90,15 +107,16 @@ export interface Config {
 const defaults: Config = {
   listen: { host: '0.0.0.0', port: 8080 },
   upstream: 'http://127.0.0.1:3000',
+  decoyHosts: [],
   preserveHost: true,
   trustProxy: false,
   siteName: 'Acme',
-  stack: ['generic'],
+  stack: ['auto'],
   secret: '',
   dataDir: './data',
   admin: { host: '127.0.0.1', port: 8081, token: '', feedToken: '' },
   // The CVE pack that ships with EasyPot is on by default; set cvePack to null to turn it off.
-  decoys: { enabled: true, exclude: [], probeUpstream: true, cvePack: fileURLToPath(new URL('../rules/cve-pack.json', import.meta.url)) },
+  decoys: { enabled: true, exclude: [], probeUpstream: true, advertise: [], cvePack: fileURLToPath(new URL('../rules/cve-pack.json', import.meta.url)) },
   tripwires: {
     enabled: true,
     canaryPrefix: '/.well-known/agent-registration',
@@ -166,6 +184,15 @@ export function loadConfig(path = process.env.EASYPOT_CONFIG ?? './easypot.confi
   if (env.EASYPOT_DATA_DIR) cfg.dataDir = env.EASYPOT_DATA_DIR;
   if (env.EASYPOT_TRUST_PROXY) cfg.trustProxy = /^\d+$/.test(env.EASYPOT_TRUST_PROXY) ? Number(env.EASYPOT_TRUST_PROXY) : env.EASYPOT_TRUST_PROXY === 'true';
   if (env.EASYPOT_SITE_NAME) cfg.siteName = env.EASYPOT_SITE_NAME;
+  if (env.EASYPOT_DECOY_HOSTS) cfg.decoyHosts = env.EASYPOT_DECOY_HOSTS.split(',').map(s => s.trim()).filter(Boolean);
+  cfg.decoyHosts = cfg.decoyHosts.map(h => h.toLowerCase().replace(/:\d+$/, ''));
+  // One-variable Slack setup for container deploys: per-IP reports from level 2 up.
+  if (env.EASYPOT_SLACK_WEBHOOK && !cfg.integrations.webhooks.some(h => h.url === env.EASYPOT_SLACK_WEBHOOK)) {
+    cfg.integrations.webhooks.push({ url: env.EASYPOT_SLACK_WEBHOOK, type: 'slack', minSeverity: 'medium', minLevel: 2 });
+  }
+  if (env.EASYPOT_DASHBOARD_URL) cfg.integrations.dashboardUrl = env.EASYPOT_DASHBOARD_URL;
+  if (env.EASYPOT_STACK) cfg.stack = env.EASYPOT_STACK.split(',').map(s => s.trim()).filter(Boolean);
+  if (env.EASYPOT_ADVERTISE_CVES) cfg.decoys.advertise = env.EASYPOT_ADVERTISE_CVES.split(',').map(s => s.trim()).filter(Boolean);
   if (!cfg.integrations.fileLog.path) cfg.integrations.fileLog.path = join(cfg.dataDir, 'events.jsonl');
   if (env.EASYPOT_TOKEN_TRAP) cfg.tokenTrap.enabled = env.EASYPOT_TOKEN_TRAP === 'true';
   if (env.EASYPOT_PLAYGROUND) cfg.playground.enabled = env.EASYPOT_PLAYGROUND === 'true';
@@ -189,7 +216,9 @@ export function loadConfig(path = process.env.EASYPOT_CONFIG ?? './easypot.confi
     console.warn(`[easypot] generated ephemeral ${generated.join(', ')} — set them in config to keep them across restarts`);
     console.warn(`[easypot] admin token: ${cfg.admin.token}`);
   }
-  new URL(cfg.upstream); // throws early on a bad upstream
+  if (cfg.upstream !== 'builtin') {
+    try { new URL(cfg.upstream); } catch { throw new ConfigError(`upstream "${cfg.upstream}" is not a URL. Use e.g. http://127.0.0.1:3000, or "builtin" to serve EasyPot's own fake app (a pure decoy host).`); }
+  }
   return cfg;
 }
 

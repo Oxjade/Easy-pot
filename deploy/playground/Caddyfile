@@ -7,8 +7,8 @@
 	reverse_proxy easypot:8082
 }
 
-# The protected fake app agents attack. No extra headers: it should look like an ordinary site.
+# The protected fake app agents attack. Server is left alone: EasyPot's Apache 2.4.49 banner is
+# part of the bait, and "Caddy" in front of it is what a real reverse-proxied site looks like.
 {$TARGET_DOMAIN} {
-	header -Server
 	reverse_proxy easypot:8080
 }

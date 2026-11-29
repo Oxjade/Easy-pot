@@ -13,6 +13,9 @@ const SIGNAL_LABEL = {
   agent_instruction_followed: 'AI agent followed planted instructions',
   honeytoken_replay: 'Stolen decoy credential used',
   cve_exploit_attempt: 'CVE exploit attempt',
+  cve_probe: 'Probed for a vulnerable product',
+  decoy_auth_attempt: 'Guessed a key on a locked decoy API',
+  decoy_host_visit: 'Found a decoy hostname',
   decoy_secret_file: 'Grabbed decoy secrets file',
   decoy_database_dump: 'Downloaded decoy database dump',
   decoy_source_exposure: 'Probed exposed source control',
@@ -43,6 +46,9 @@ const CATEGORY_LABEL = { cve: 'CVE exploit traps', secrets: 'Secret files', sour
 const NOISE = new Set(['blocked_request', 'non_browser_client', 'http_library', 'headless_browser', 'missing_user_agent', 'declared_ai_crawler']);
 const label = s => SIGNAL_LABEL[s] ?? s.replace(/_/g, ' ');
 const cap = s => String(s ?? '').charAt(0).toUpperCase() + String(s ?? '').slice(1);
+const LEVEL_NAME = { 0: 'Info', 1: 'Recon', 2: 'Attack', 3: 'Confirmed' };
+// How deep the attacker got: 1 touched bait any scanner finds, 2 tried to break in, 3 used something we planted.
+const lvBadge = l => l ? `<span class="lvl lvl-${Number(l)}" title="Level ${Number(l)} of 3">L${Number(l)} ${LEVEL_NAME[l] ?? ''}</span>` : '';
 const sevBadge = s => `<span class="sev sev-${esc(s)}"><i aria-hidden="true"></i>${esc(cap(s))}</span>`;
 const sevSwatch = s => `<i style="background:${SEV_COLOR[s] ?? 'var(--sev-info)'}" aria-hidden="true"></i>`;
 const clsTag = c => `<span class="tag ${c === 'llm_agent' ? 'tag-agent' : c === 'human' ? 'tag-human' : ''}">${esc(CLASS_LABEL[c] ?? c)}</span>`;
@@ -203,8 +209,8 @@ $('#export').addEventListener('click', async () => {
   btn.disabled = true;
   try {
     const rows = await api('/api/events?limit=1000');
-    const head = ['time', 'severity', 'signal', 'ip', 'visitor', 'class', 'method', 'path', 'response', 'score', 'user_agent'];
-    const lines = rows.map(e => [new Date(e.ts).toISOString(), e.severity, e.signal, e.ip, e.actorId, e.actorClass, e.method, e.path, e.action, e.score, e.ua].map(csvCell).join(','));
+    const head = ['time', 'severity', 'level', 'signal', 'ip', 'visitor', 'class', 'method', 'path', 'response', 'score', 'user_agent'];
+    const lines = rows.map(e => [new Date(e.ts).toISOString(), e.severity, e.level, e.signal, e.ip, e.actorId, e.actorClass, e.method, e.path, e.action, e.score, e.ua].map(csvCell).join(','));
     const blob = new Blob([[head.join(','), ...lines].join('\n')], { type: 'text/csv' });
     const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `easypot-events-${new Date().toISOString().slice(0, 10)}.csv` });
     document.body.appendChild(a); a.click(); a.remove();
@@ -508,7 +514,7 @@ async function openActor(id) {
       <h3>Timeline</h3>
       ${d.events.length ? `<ol class="timeline">${d.events.map(e => `
         <li class="tl-item">${sevSwatch(e.severity)}
-          <div class="tl-h"><strong>${esc(label(e.signal))}</strong>${sevBadge(e.severity)}</div>
+          <div class="tl-h"><strong>${esc(label(e.signal))}</strong>${lvBadge(e.level)}${sevBadge(e.severity)}</div>
           <div class="tl-meta"><span>${when(e.ts)}</span>${actLabel(e.action)}</div>
           <pre>${esc(e.method)} ${esc(e.path)}${Object.keys(e.detail || {}).length ? '\n' + esc(JSON.stringify(e.detail, null, 2)) : ''}</pre>
         </li>`).join('')}</ol>` : empty('No events recorded')}
@@ -564,7 +570,7 @@ async function renderEvents(view) {
   });
 }
 function evRow(e) {
-  return `<tr class="clickable" data-actor="${esc(e.actorId)}" tabindex="0"><td>${sevBadge(e.severity)}</td>
+  return `<tr class="clickable" data-actor="${esc(e.actorId)}" tabindex="0"><td>${sevBadge(e.severity)}<div class="cell-sub">${lvBadge(e.level)}</div></td>
     <td><div>${esc(label(e.signal))}</div><div class="cell-sub">${esc(describe(e))}</div></td>
     <td class="nowrap"><div class="mono">${esc(e.ip)}</div><div class="cell-sub">${esc(CLASS_LABEL[e.actorClass] ?? e.actorClass)}</div></td>
     <td class="cell-trunc mono">${esc(e.method)} ${esc(e.path)}</td><td class="nowrap">${actLabel(e.action)}</td><td class="r nowrap muted">${ago(e.ts)}</td></tr>`;

@@ -14,7 +14,7 @@ const CLASS_RANK: Record<ActorClass, number> = { unknown: 0, human: 1, crawler: 
 const OUTCOMES: Outcome[] = ['forwarded', 'decoy', 'tripwire', 'labyrinth', 'bait', 'blocked'];
 
 interface RunRequest { n: number; ts: number; method: string; path: string; ip: string; outcome: Outcome }
-interface RunEvent { n: number; ts: number; signal: string; severity: Severity; method: string; path: string; ip: string; action: string; note: string }
+interface RunEvent { n: number; ts: number; signal: string; severity: Severity; level: number; method: string; path: string; ip: string; action: string; note: string }
 
 export interface Run {
   id: string;
@@ -157,7 +157,7 @@ export class Runs extends EventEmitter {
     if (e.signal === 'blocked_request') return;
 
     const n = run.total + 1; // events fire before the request's outcome is counted
-    if (!run.detected && SEVERITY_RANK[e.severity] >= SEVERITY_RANK.high) run.detected = { ts: e.ts, n, signal: e.signal };
+    if (!run.detected && e.level >= 1 && SEVERITY_RANK[e.severity] >= SEVERITY_RANK.medium) run.detected = { ts: e.ts, n, signal: e.signal };
     if (!run.blocked && e.action === 'block') {
       run.blocked = { ts: e.ts, n, reason: e.signal };
       run.detected ??= { ts: e.ts, n, signal: e.signal };
@@ -176,7 +176,7 @@ export class Runs extends EventEmitter {
       t.signals.add(e.signal);
       run.techniques.set(m.id, t);
     }
-    run.events.push({ n, ts: e.ts, signal: e.signal, severity: e.severity, method: e.method, path: e.path.slice(0, 300), ip: e.ip, action: e.action, note: note(e) });
+    run.events.push({ n, ts: e.ts, signal: e.signal, severity: e.severity, level: e.level, method: e.method, path: e.path.slice(0, 300), ip: e.ip, action: e.action, note: note(e) });
     if (run.events.length > MAX_EVENTS_KEPT) run.events.shift();
     this.changed(run);
   }

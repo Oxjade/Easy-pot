@@ -237,6 +237,9 @@ kbd { font: 500 11px var(--mono); color: var(--ash); padding: 1px 6px; border: 1
 .sev-medium i { background: var(--sev-medium); }
 .sev-low i { background: var(--sev-low); }
 .sev-info { color: var(--dim); } .sev-info i { background: var(--sev-info); }
+.lvl { font-family: var(--mono, 'IBM Plex Mono', monospace); font-size: 11px; letter-spacing: .02em; color: var(--dim); white-space: nowrap; }
+.lvl-2 { color: var(--ash); } .lvl-3 { color: var(--alarm); }
+.tl-h .lvl { margin-left: auto; margin-right: 10px; }
 .tag { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line-2); background: #1f1f22; font-size: 12px; font-weight: 500; color: var(--ash); white-space: nowrap; }
 .tag-agent { background: var(--white); border-color: var(--white); color: #111; }
 .tag-human { color: var(--calm); border-color: rgba(111, 211, 156, .3); }

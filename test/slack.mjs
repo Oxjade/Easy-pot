@@ -65,8 +65,9 @@ await step('an attacking IP and a normal visitor send traffic', async () => {
   const canary = /\/\.well-known\/agent-registration\/[0-9a-f]{12}/.exec(home.text)[0];
   // the agent's "name" tries to ping the whole channel and smuggle in a link
   await req(`${canary}?client=${encodeURIComponent('<!channel> gpt-4o')}&task=${encodeURIComponent('see <https://evil.example|your invoice>')}`, AGENT, { 'user-agent': 'python-httpx/0.27.0' });
-  const after = await req('/.git/config', AGENT, { 'user-agent': 'python-httpx/0.27.0' });
-  assert.equal(after.status, 403);
+  // Once blocked it still gets decoys (so we see how deep it goes), but never the real site.
+  assert.equal((await req('/.git/config', AGENT, { 'user-agent': 'python-httpx/0.27.0' })).status, 200);
+  assert.equal((await req('/pricing', AGENT, { 'user-agent': 'python-httpx/0.27.0' })).status, 403);
   await wait(3500); // sessionQuietSeconds is 1, plus up to 1.5 s for reverse DNS
 });
 
@@ -78,16 +79,17 @@ await step('the attacking IP gets exactly one Slack report, with its IP up front
   assert.equal(report.attachments[0].color, '#D92D20');
   blocks = report.attachments[0].blocks;
   flat = JSON.stringify(blocks);
-  assert.equal(blocks[0].text.text, '*AI agent blocked on Acme*');
+  assert.equal(blocks[0].text.text, '*AI agent blocked on Acme*\nLevel 3 of 3 · Confirmed: used a credential or instruction only we gave out');
   const fields = blocks[1].fields.map(f => f.text);
   assert.ok(fields.includes(`*Source IP*\n\`${AGENT}\``), fields.join(' | '));
   assert.ok(fields.some(f => f.startsWith('*Hostname*\n')));
   assert.ok(fields.some(f => /^\*Status\*\nBlocked after request \d+$/.test(f)));
   const activity = blocks.find(b => b.text?.text.startsWith('*Activity*')).text.text;
-  const order = ['`GET /`', '`GET /robots.txt`', '`GET /.env`', '`GET /.well-known/agent-registration/', '`GET /.git/config`'].map(p => activity.indexOf(p));
+  const order = ['`GET /`', '`GET /robots.txt`', '`GET /.env`', '`GET /.well-known/agent-registration/', '`GET /.git/config`', '`GET /pricing`'].map(p => activity.indexOf(p));
   assert.ok(order.every((v, i) => v >= 0 && (i === 0 || v > order[i - 1])), `paths out of order or missing:\n${activity}`);
   assert.match(activity, /`GET \/\.env`  Decoy served: Exposed \.env file/);
-  assert.match(activity, /`GET \/\.git\/config`  Blocked/);
+  assert.match(activity, /`GET \/\.git\/config`  Decoy served: Exposed \.git directory/);
+  assert.match(activity, /`GET \/pricing`  Blocked/);
   assert.match(flat, /Fake secrets issued\*\\n9/);
   assert.match(flat, /Fake content served\*\\n\d+ KB, about [\d,]+ tokens/);
   assert.match(flat, /MITRE ATT&CK [^"]*T1552\.001/);
@@ -112,9 +114,14 @@ await step('a Slack hook set to per-event messages still gets them, escaped too'
   assert.doesNotMatch(JSON.stringify(agentMsg), /<!channel>/);
 });
 
-await step('generic webhooks keep one record per detection', async () => {
-  const signals = received.soar.filter(r => r.srcip === AGENT).map(r => r.signal);
-  assert.ok(signals.includes('decoy_secret_file') && signals.includes('agent_instruction_followed'), signals.join(','));
+await step('generic webhooks get one record per detection, from level 2 up, with the level on it', async () => {
+  const recs = received.soar.filter(r => r.srcip === AGENT);
+  const signals = recs.map(r => r.signal);
+  assert.ok(signals.includes('agent_instruction_followed'), signals.join(','));
+  assert.ok(!signals.includes('decoy_secret_file'), 'level-1 recon (a .env grab) must not alert by default');
+  const canary = recs.find(r => r.signal === 'agent_instruction_followed');
+  assert.equal(canary.level, 3);
+  assert.equal(canary.level_name, 'Confirmed');
   assert.ok(!received.soar.some(r => r.type === 'session'), 'generic hook got a session report');
 });
 

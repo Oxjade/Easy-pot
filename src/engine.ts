@@ -1,3 +1,4 @@
+import { levelOf } from './levels.js';
 import { EventEmitter } from 'node:events';
 import type { Config } from './config.js';
 import type { Store } from './store.js';
@@ -95,7 +96,7 @@ export class Engine extends EventEmitter {
 
     let action = this.actionFor(a.score);
     const trap = this.cfg.tokenTrap.enabled && this.cfg.autoBlock;
-    if (trap && (this.isEngaged(ctx) || conclusive?.type === 'agent_instruction_followed')) {
+    if (trap && (this.isEngaged(ctx) || conclusive?.type === 'agent_instruction_followed' || conclusive?.type === 'honeytoken_replay')) {
       // Keep the agent busy in the labyrinth instead of telling it it was caught.
       if (!this.isEngaged(ctx)) this.engage(ctx, a);
       action = 'labyrinth';
@@ -182,7 +183,7 @@ export class Engine extends EventEmitter {
   private makeEvent(ctx: ReqCtx, a: Actor, s: Signal, action: Action): EasyPotEvent {
     return {
       id: uid(), ts: ctx.ts, actorId: a.id, ip: ctx.ip, method: ctx.method, path: ctx.url, ua: ctx.ua,
-      signal: s.type, severity: s.severity, weight: s.weight, score: Math.round(a.score), action,
+      signal: s.type, severity: s.severity, level: levelOf(s.type), weight: s.weight, score: Math.round(a.score), action,
       actorClass: a.cls, detail: s.detail ?? {},
     };
   }

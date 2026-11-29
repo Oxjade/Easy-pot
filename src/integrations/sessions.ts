@@ -2,7 +2,8 @@ import { reverse } from 'node:dns/promises';
 import type { Config, WebhookConfig } from '../config.js';
 import type { Engine } from '../engine.js';
 import type { Honeytokens } from '../honeytokens.js';
-import { MITRE, reportMode, slackSafe } from './outputs.js';
+import { MITRE, minLevel, reportMode, slackSafe } from './outputs.js';
+import { LEVEL_MEANING, LEVEL_NAME, type Level } from '../levels.js';
 import { SEVERITY_RANK } from '../types.js';
 import type { Actor, ActorClass, EasyPotEvent, Outcome, ReqCtx, Severity } from '../types.js';
 
@@ -25,6 +26,7 @@ interface Session {
   touches: Touch[];
   pending: string[];
   severity: Severity;
+  level: Level;
   cls: ActorClass;
   score: number;
   blocked: boolean;
@@ -62,7 +64,7 @@ export class SessionReporter {
     let s = this.sessions.get(ip);
     if (!s) {
       if (this.sessions.size >= MAX_SESSIONS) this.flush(this.sessions.keys().next().value!);
-      s = { ip, actors: new Set(), first: ts, last: ts, total: 0, outcomes: {}, touches: [], pending: [], severity: 'info', cls: 'unknown',
+      s = { ip, actors: new Set(), first: ts, last: ts, total: 0, outcomes: {}, touches: [], pending: [], severity: 'info', level: 0, cls: 'unknown',
         score: 0, blocked: false, selfReport: null, fedBytes: 0, blockedAt: null, decoys: new Set(), replays: [], techniques: new Set() };
       this.sessions.set(ip, s);
     }
@@ -75,6 +77,7 @@ export class SessionReporter {
     const d = e.detail ?? {};
     s.actors.add(e.actorId);
     if (SEVERITY_RANK[e.severity] > SEVERITY_RANK[s.severity]) s.severity = e.severity;
+    if (e.level > s.level) s.level = e.level;
     if (CLASS_RANK[e.actorClass] > CLASS_RANK[s.cls]) s.cls = e.actorClass;
     s.score = Math.max(s.score, e.score);
     if (e.action === 'block') { s.blocked = true; s.blockedAt ??= s.total + 1; }
@@ -119,7 +122,7 @@ export class SessionReporter {
     clearTimeout(s.timer);
     this.sessions.delete(ip);
     if (!s.total) return;
-    const hooks = this.hooks.filter(h => SEVERITY_RANK[s.severity] >= SEVERITY_RANK[h.minSeverity]);
+    const hooks = this.hooks.filter(h => SEVERITY_RANK[s.severity] >= SEVERITY_RANK[h.minSeverity] && s.level >= minLevel(h));
     if (!hooks.length) return;
     const secrets = Math.max(0, ...[...s.actors].map(id => this.tokens.issuedCount(id)));
     void hostnameFor(s.ip).then(host => {
@@ -137,7 +140,7 @@ export class SessionReporter {
   private record(s: Session, secrets: number, host: string | null) {
     return {
       product: 'easypot', type: 'session', site: this.cfg.siteName, srcip: s.ip, hostname: host, visitors: [...s.actors], class: s.cls,
-      severity: s.severity, score: s.score, blocked: s.blocked, first_seen: new Date(s.first).toISOString(), last_seen: new Date(s.last).toISOString(),
+      level: s.level, level_name: LEVEL_NAME[s.level], severity: s.severity, score: s.score, blocked: s.blocked, first_seen: new Date(s.first).toISOString(), last_seen: new Date(s.last).toISOString(),
       requests: s.total, outcomes: s.outcomes, self_report: s.selfReport, decoys: [...s.decoys], secrets_issued: secrets,
       replays: s.replays, fake_bytes_served: s.fedBytes, est_tokens_wasted: Math.round(s.fedBytes / 4), mitre: [...s.techniques],
       touched: s.touches.map(t => ({ time: new Date(t.ts).toISOString(), method: t.method, path: t.path.slice(0, 500), outcome: t.outcome, note: t.note })),
@@ -154,7 +157,7 @@ export class SessionReporter {
     const field = (label: string, value: string) => ({ type: 'mrkdwn', text: `*${label}*\n${value}` });
 
     const blocks: unknown[] = [
-      { type: 'section', text: { type: 'mrkdwn', text: `*${who} ${status} on ${site}*` } },
+      { type: 'section', text: { type: 'mrkdwn', text: `*${who} ${status} on ${site}*\nLevel ${s.level} of 3 · ${LEVEL_NAME[s.level]}: ${LEVEL_MEANING[s.level]}` } },
       { type: 'section', fields: [
         field('Source IP', `\`${slackSafe(s.ip, 60)}\``),
         field('Hostname', host ? slackSafe(host, 120) : 'No reverse DNS'),

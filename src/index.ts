@@ -5,7 +5,7 @@ import { Store } from './store.js';
 import { Engine } from './engine.js';
 import { Detectors } from './detectors.js';
 import { Honeytokens } from './honeytokens.js';
-import { BUILTIN_DECOYS, DecoyRouter, loadCvePack } from './decoys/index.js';
+import { BUILTIN_DECOYS, DecoyRouter, cveAdvertising, loadCvePack } from './decoys/index.js';
 import { Proxy } from './proxy.js';
 import { startAdmin } from './admin/server.js';
 import { wireOutputs } from './integrations/outputs.js';
@@ -43,11 +43,40 @@ async function probeUpstream(upstream: string, router: DecoyRouter): Promise<voi
   if (disabled.length) console.warn(`[easypot] ${disabled.length} decoy path(s) exist on the real site and were disabled: ${disabled.join(', ')}`);
 }
 
+/**
+ * Works out which decoys fit the protected site from how its home page answers, so pointing
+ * EasyPot at a site needs no configuration. Falls back to generic decoys if it can't tell.
+ */
+async function detectStack(upstream: string, extra: string[]): Promise<string[]> {
+  const found = new Set(['generic', ...extra]);
+  try {
+    const r = await fetch(upstream, { signal: AbortSignal.timeout(4000), headers: { 'user-agent': 'easypot-probe' }, redirect: 'follow' });
+    const body = (await r.text()).slice(0, 300_000);
+    const h = (k: string) => (r.headers.get(k) ?? '').toLowerCase();
+    const cookies = h('set-cookie');
+    if (/wp-content|wp-includes|wp-json/.test(body)) found.add('wordpress').add('php');
+    if (/\/_next\/|__NEXT_DATA__|self\.__next_f/.test(body) || h('x-powered-by').includes('next.js')) found.add('nextjs').add('node');
+    if (/laravel_session|xsrf-token/.test(cookies)) found.add('laravel').add('php');
+    if (h('x-powered-by').includes('php') || /phpsessid/.test(cookies)) found.add('php');
+    if (h('x-powered-by').includes('express') || /connect\.sid/.test(cookies)) found.add('node');
+    if (/jsessionid/.test(cookies) || /whitelabel error page/i.test(body)) found.add('spring');
+  } catch { console.warn('[easypot] could not reach the upstream to detect its stack; using generic decoys'); }
+  return [...found];
+}
+
 async function main(): Promise<void> {
   const cfg = loadConfig();
   // Playground mode: a public attack range. Agents attack a built-in fake app, never a real site.
-  const target = cfg.playground.enabled && cfg.playground.builtinTarget ? await startTarget(cfg.siteName) : null;
-  if (target) cfg.upstream = target.url;
+  // Decoy host: `upstream: "builtin"` serves a fake app, so any hostname pointed here is a pure honeypot.
+  const builtin = cfg.upstream === 'builtin' || (cfg.playground.enabled && cfg.playground.builtinTarget);
+  const target = builtin || cfg.decoyHosts.length ? await startTarget(cfg.siteName) : null;
+  // A fake app has nothing to protect from an outside scanner, so it advertises vulnerable versions by default.
+  const decoyBanners = cfg.decoys.advertise.length ? cfg.decoys.advertise : ['CVE-2021-41773', 'CVE-2025-29927'];
+  if (builtin && target) {
+    cfg.upstream = target.url;
+    cfg.decoys.advertise = decoyBanners;
+  }
+  if (cfg.stack.includes('auto')) cfg.stack = await detectStack(cfg.upstream, cfg.stack.filter(s => s !== 'auto'));
   if (cfg.playground.enabled && !cfg.trustProxy) console.warn('[easypot] playground: trustProxy is off, so every visitor behind your load balancer shares one address');
   const store = new Store(cfg.dataDir);
   const engine = new Engine(cfg, store);
@@ -59,12 +88,16 @@ async function main(): Promise<void> {
 
   if (cfg.decoys.enabled && cfg.decoys.probeUpstream) await probeUpstream(cfg.upstream, decoys);
 
-  const proxy = new Proxy({ cfg, engine, detectors, tokens, decoys, store });
+  const advertise = cveAdvertising(cfg.decoys.cvePack, cfg.decoys.advertise);
+  const decoyHost = target && cfg.decoyHosts.length ? { url: target.url, advertise: cveAdvertising(cfg.decoys.cvePack, decoyBanners) } : undefined;
+  const proxy = new Proxy({ cfg, engine, detectors, tokens, decoys, store, advertise, decoyHost });
   const server = http.createServer({ requestTimeout: 120_000, headersTimeout: 30_000 }, proxy.handler);
   server.on('upgrade', proxy.upgradeHandler);
   server.listen(cfg.listen.port, cfg.listen.host, () => {
     console.log(`[easypot] protecting ${cfg.upstream} on http://${cfg.listen.host}:${cfg.listen.port}`);
     console.log(`[easypot] ${decoys.all.length} decoys active (${decoys.all.filter(d => d.category === 'cve').length} CVE), stacks: ${cfg.stack.join(', ')}`);
+    if (decoyHost) console.log(`[easypot] decoy hosts (built-in fake app): ${cfg.decoyHosts.join(', ')}`);
+    if (advertise.ids.length) console.log(`[easypot] advertising vulnerable versions for ${advertise.ids.join(', ')}`);
   });
   const admin = startAdmin({ cfg, engine, store, decoys, startedAt: Date.now() });
   const playground = cfg.playground.enabled

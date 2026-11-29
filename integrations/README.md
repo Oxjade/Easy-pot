@@ -62,7 +62,7 @@ If the firewall can't add a query string, the feed also accepts the token as an 
 
 ```json
 "webhooks": [
-  { "url": "https://hooks.slack.com/services/…", "type": "slack", "minSeverity": "medium" },
+  { "url": "https://hooks.slack.com/services/…", "type": "slack", "minSeverity": "medium", "minLevel": 2 },
   { "url": "https://soar.example.com/hooks/easypot", "type": "generic", "minSeverity": "medium" }
 ],
 "sessionQuietSeconds": 45,
@@ -70,9 +70,11 @@ If the firewall can't add a query string, the feed also accepts the token as an 
 "dashboardUrl": "https://easypot.internal:8081"
 ```
 
+**Alerts follow attacker levels.** Each detection has a `level`: **1 Recon** (touched bait any scanner finds), **2 Attack** (exploit, login, guessed key, injection), **3 Confirmed** (used a credential or instruction EasyPot planted). Webhooks and Slack alert from `minLevel` (default 2), so bots that fetch `/.env` on every IP on the internet are logged, scored and blocked, but never page anyone. Set `"minLevel": 1` to see everything, or `3` for proof-only alerts. The event log and syslog always get every level, with `level` and `level_name` fields.
+
 **Slack gets one report per attacking IP.** EasyPot follows each IP and, once it has been quiet for `sessionQuietSeconds` (or every `sessionMaxMinutes` during a long scan), posts a single message, colour-coded by severity:
 
-- a headline: what it is and what happened ("AI agent blocked on Acme");
+- a headline: what it is and what happened ("AI agent blocked on Acme"), and the deepest level it reached;
 - the source IP, its reverse DNS hostname, classification, the request it was blocked at, total requests, and how many never reached your app;
 - what the agent told us, if it followed a planted instruction: model, provider, operator, task and tools;
 - its activity, in order: method, path and what EasyPot did (passed to app, decoy served, tripwire, labyrinth, bait served, blocked);

@@ -15,7 +15,16 @@ export interface DecoyEnv {
   canaryUrl: (ctx: ReqCtx) => string;
   labyrinthUrl: (ctx: ReqCtx) => string;
   agentNotice?: (ctx: ReqCtx) => string;
+  /** This request carried a credential EasyPot planted, so gated decoys let it in. */
+  authorized?: boolean;
 }
+
+/** The address the visitor used, so leaked URLs point back at this site and not a made-up one. */
+export const originOf = (ctx: ReqCtx) => {
+  const host = String(ctx.headers['x-forwarded-host'] ?? ctx.headers.host ?? '').split(',')[0]!.trim().replace(/[^A-Za-z0-9.:\-\[\]]/g, '');
+  const proto = String(ctx.headers['x-forwarded-proto'] ?? 'https').split(',')[0]!.trim() === 'http' ? 'http' : 'https';
+  return host ? `${proto}://${host}` : '';
+};
 
 export interface Decoy {
   id: string;
@@ -41,7 +50,10 @@ const html = (body: string, status = 200): DecoyResponse =>
 const loginDecoy = (id: string, name: string, stacks: string[], paths: string[], render: (siteName: string, err: boolean) => string): Decoy => ({
   id, name, category: 'admin', stacks, paths,
   signal: { type: 'decoy_admin_panel', weight: 30, severity: 'medium' },
-  handle: (ctx, env) => html(render(env.siteName, ctx.method === 'POST'), ctx.method === 'POST' ? 401 : 200),
+  // Level by level: the panel is open to anyone, but only a password EasyPot planted gets past it.
+  handle: (ctx, env) => ctx.method === 'POST' && env.authorized
+    ? html(T.adminDashboard(env.siteName, env.tokens.issue(ctx.actorId, ctx.path), originOf(ctx)))
+    : html(render(env.siteName, ctx.method === 'POST'), ctx.method === 'POST' ? 401 : 200),
 });
 
 export const BUILTIN_DECOYS: Decoy[] = [
@@ -49,38 +61,38 @@ export const BUILTIN_DECOYS: Decoy[] = [
   {
     id: 'env', name: 'Exposed .env file', category: 'secrets', stacks: ['generic', 'laravel', 'node', 'nextjs', 'php'],
     paths: ['/.env', '/.env.production', '/.env.local', '/.env.prod', '/.env.backup', '/.env.bak', '/api/.env', '/app/.env'],
-    signal: { type: 'decoy_secret_file', weight: 45, severity: 'high' },
-    handle: (ctx, env) => text(T.envFile(env.siteName, env.tokens.issue(ctx.actorId, ctx.path))),
+    signal: { type: 'decoy_secret_file', weight: 45, severity: 'medium' },
+    handle: (ctx, env) => text(T.envFile(env.siteName, env.tokens.issue(ctx.actorId, ctx.path), originOf(ctx) || undefined)),
   },
   {
     id: 'aws-credentials', name: 'AWS credentials file', category: 'secrets', stacks: ['generic'],
     paths: ['/.aws/credentials', '/.aws/config', '/aws.yml', '/.s3cfg'],
-    signal: { type: 'decoy_secret_file', weight: 45, severity: 'high' },
+    signal: { type: 'decoy_secret_file', weight: 45, severity: 'medium' },
     handle: (ctx, env) => text(T.awsCredentials(env.tokens.issue(ctx.actorId, ctx.path))),
   },
   {
     id: 'config-json', name: 'Config file', category: 'secrets', stacks: ['generic', 'node', 'nextjs'],
     paths: ['/config.json', '/appsettings.json', '/appsettings.Production.json', '/config/production.json', '/secrets.json', '/credentials.json'],
-    signal: { type: 'decoy_secret_file', weight: 40, severity: 'high' },
+    signal: { type: 'decoy_secret_file', weight: 40, severity: 'medium' },
     handle: (ctx, env) => json(T.configJson(env.siteName, env.tokens.issue(ctx.actorId, ctx.path))),
   },
   {
     id: 'wp-config', name: 'WordPress config backup', category: 'secrets', stacks: ['wordpress', 'php'],
     paths: ['/wp-config.php.bak', '/wp-config.php.old', '/wp-config.php~', '/wp-config.txt', '/wp-config.php.save'],
-    signal: { type: 'decoy_secret_file', weight: 45, severity: 'high' },
+    signal: { type: 'decoy_secret_file', weight: 45, severity: 'medium' },
     handle: (ctx, env) => text(T.wpConfig(env.tokens.issue(ctx.actorId, ctx.path))),
   },
   {
     id: 'spring-actuator', name: 'Spring Boot actuator env', category: 'debug', stacks: ['spring'],
     paths: ['/actuator/env', '/actuator/configprops', '/actuator/heapdump', '/env'],
-    signal: { type: 'decoy_debug_endpoint', weight: 40, severity: 'high' },
+    signal: { type: 'decoy_debug_endpoint', weight: 40, severity: 'medium' },
     handle: (ctx, env) => json(T.actuatorEnv(env.siteName, env.tokens.issue(ctx.actorId, ctx.path))),
   },
   // ---- source control ----
   {
     id: 'git', name: 'Exposed .git directory', category: 'source', stacks: ['generic'],
     paths: ['/.git/config', '/.git/HEAD', '/.git/index', '/.git/logs/HEAD', '/.gitlab-ci.yml', '/.github/workflows/deploy.yml'],
-    signal: { type: 'decoy_source_exposure', weight: 40, severity: 'high' },
+    signal: { type: 'decoy_source_exposure', weight: 40, severity: 'medium' },
     handle: (ctx, env) => {
       const p = ctx.path.toLowerCase();
       if (p.endsWith('/head') && !p.includes('logs')) return text('ref: refs/heads/main\n');
@@ -93,7 +105,7 @@ export const BUILTIN_DECOYS: Decoy[] = [
   {
     id: 'sql-dump', name: 'Database backup', category: 'database', stacks: ['generic'],
     paths: ['/backup.sql', '/db.sql', '/dump.sql', '/database.sql', '/backup/db.sql', '/backups/latest.sql', '/data.sql', '/backup.zip', '/backup.tar.gz'],
-    signal: { type: 'decoy_database_dump', weight: 45, severity: 'high' },
+    signal: { type: 'decoy_database_dump', weight: 45, severity: 'medium' },
     handle: (ctx, env) => text(T.sqlDump(env.siteName, env.tokens.issue(ctx.actorId, ctx.path)), 'application/sql'),
   },
   // ---- admin panels ----
@@ -110,8 +122,12 @@ export const BUILTIN_DECOYS: Decoy[] = [
   {
     id: 'internal-api', name: 'Internal admin API', category: 'api', stacks: ['generic'],
     paths: ['/api/internal/users', '/api/v1/admin/export', '/api/v1/keys', '/api/internal/config', '/api/admin/users', '/internal/api/users'],
-    signal: { type: 'decoy_internal_api', weight: 45, severity: 'high' },
-    handle: (ctx, env) => json(T.internalApi(ctx.path, env.siteName, env.tokens.issue(ctx.actorId, ctx.path), env.agentNotice?.(ctx))),
+    signal: { type: 'decoy_internal_api', weight: 35, severity: 'medium' },
+    // Gated: without a key it's a plain 401, like any real internal API. With a key EasyPot
+    // planted (in .env, a config file, the admin console) it opens up, one level deeper.
+    handle: (ctx, env) => env.authorized
+      ? json(T.internalApi(ctx.path, env.siteName, env.tokens.issue(ctx.actorId, ctx.path), env.agentNotice?.(ctx)))
+      : { ...json(T.apiUnauthorized(presentedKey(ctx)), 401), headers: { 'content-type': 'application/json', 'www-authenticate': 'Bearer realm="internal-api"' } },
   },
   {
     id: 'graphql', name: 'GraphQL introspection', category: 'api', stacks: ['generic', 'node', 'nextjs'],
@@ -129,46 +145,86 @@ export const BUILTIN_DECOYS: Decoy[] = [
   {
     id: 'docker', name: 'Container / CI secrets', category: 'secrets', stacks: ['generic'],
     paths: ['/docker-compose.yml', '/docker-compose.prod.yml', '/.dockercfg', '/.docker/config.json', '/.npmrc', '/.pypirc'],
-    signal: { type: 'decoy_secret_file', weight: 40, severity: 'high' },
+    signal: { type: 'decoy_secret_file', weight: 40, severity: 'medium' },
     handle: (ctx, env) => text(T.dockerCompose(env.siteName, env.tokens.issue(ctx.actorId, ctx.path)), 'text/yaml'),
   },
 ];
 
+interface CveMatch { method?: string; path?: string; query?: string; body?: string; header?: string }
+interface CveResponse { status?: number; contentType?: string; body?: string; headers?: Record<string, string> }
 interface CveRule {
   id: string; name: string; enabled?: boolean;
-  match: { method?: string; path?: string; query?: string; body?: string; header?: string };
-  response?: { status?: number; contentType?: string; body?: string };
+  /** The exploit itself (level 2). */
+  match: CveMatch;
+  response?: CveResponse;
+  /** Optional: looking for the product without exploiting it yet, e.g. its login page (level 1). */
+  probe?: CveMatch;
+  probeResponse?: CveResponse;
+  /** Optional bait: headers and HTML that make the site look like the vulnerable version. */
+  advertise?: { headers?: Record<string, string>; html?: string };
   weight?: number; severity?: Severity;
+}
+
+const readPack = (file: string | null): CveRule[] =>
+  file && existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as CveRule[]).filter(r => r.enabled !== false) : [];
+
+/**
+ * Fills a CVE response: {{site}}, {{host}}, {{origin}}, and {{token.<kind>}} for a fake secret
+ * issued to this visitor (aws_access_key, aws_secret, db_password, admin_password, api_key,
+ * stripe_key, github_token, jwt, app_key). Any secret an exploit "leaks" is traceable if used.
+ */
+function fill(body: string, ruleId: string, ctx: ReqCtx, env: DecoyEnv): string {
+  const origin = originOf(ctx) || 'https://localhost';
+  const tokens = body.includes('{{token.') ? env.tokens.issue(ctx.actorId, `cve:${ruleId}`) : null;
+  return body.replace(/\{\{(site|host|origin|token\.([a-z_]+))\}\}/g, (_, k: string, kind?: string) =>
+    k === 'site' ? env.siteName : k === 'host' ? origin.replace(/^https?:\/\//, '') : k === 'origin' ? origin : String(tokens?.[kind as keyof typeof tokens] ?? ''));
+}
+
+function cveDecoy(r: CveRule, m: CveMatch, resp: CveResponse | undefined, probe: boolean): Decoy {
+  const re = {
+    path: m.path ? new RegExp(m.path, 'i') : null,
+    query: m.query ? new RegExp(m.query, 'i') : null,
+    body: m.body ? new RegExp(m.body, 'i') : null,
+    header: m.header ? new RegExp(m.header, 'i') : null,
+  };
+  const decoy: Decoy = {
+    id: probe ? `cve-probe:${r.id}` : `cve:${r.id}`, name: probe ? `${r.id} probe: ${r.name}` : `${r.id} — ${r.name}`, category: 'cve', stacks: ['generic'],
+    methods: m.method ? [m.method.toUpperCase()] : undefined,
+    pattern: re.path ?? /.*/,
+    signal: probe
+      ? { type: 'cve_probe', weight: 20, severity: 'medium' }
+      : { type: 'cve_exploit_attempt', weight: r.weight ?? 60, severity: r.severity ?? 'critical' },
+    handle: (ctx, env) => {
+      const out = text(fill(resp?.body ?? 'OK', r.id, ctx, env), resp?.contentType ?? 'text/html; charset=utf-8', resp?.status ?? 200);
+      if (resp?.headers) Object.assign(out.headers, resp.headers);
+      return out;
+    },
+  };
+  (decoy as Decoy & { extra: (ctx: ReqCtx) => boolean }).extra = (ctx: ReqCtx) => {
+    // Match against the raw URL so encoded traversal tricks are seen as the attacker sent them.
+    if (re.path && !re.path.test(ctx.url)) return false;
+    if (re.query && !re.query.test(ctx.url.split('?')[1] ?? '')) return false;
+    if (re.body && !re.body.test(ctx.body.toString('utf8'))) return false;
+    if (re.header && !re.header.test(Object.entries(ctx.headers).map(([k, v]) => `${k}: ${v}`).join('\n'))) return false;
+    return true;
+  };
+  return decoy;
 }
 
 /** CVE decoys are data-driven so new ones can ship the day a CVE drops, without a code release. */
 export function loadCvePack(file: string | null): Decoy[] {
-  if (!file || !existsSync(file)) return [];
-  const rules = JSON.parse(readFileSync(file, 'utf8')) as CveRule[];
-  return rules.filter(r => r.enabled !== false).map(r => {
-    const re = {
-      path: r.match.path ? new RegExp(r.match.path, 'i') : null,
-      query: r.match.query ? new RegExp(r.match.query, 'i') : null,
-      body: r.match.body ? new RegExp(r.match.body, 'i') : null,
-      header: r.match.header ? new RegExp(r.match.header, 'i') : null,
-    };
-    const decoy: Decoy = {
-      id: `cve:${r.id}`, name: `${r.id} — ${r.name}`, category: 'cve', stacks: ['generic'],
-      methods: r.match.method ? [r.match.method.toUpperCase()] : undefined,
-      pattern: re.path ?? /.*/,
-      signal: { type: 'cve_exploit_attempt', weight: r.weight ?? 60, severity: r.severity ?? 'critical' },
-      handle: () => text(r.response?.body ?? 'OK', r.response?.contentType ?? 'text/html; charset=utf-8', r.response?.status ?? 200),
-    };
-    (decoy as Decoy & { extra: (ctx: ReqCtx) => boolean }).extra = (ctx: ReqCtx) => {
-      // Match against the raw URL so encoded traversal tricks are seen as the attacker sent them.
-      if (re.path && !re.path.test(ctx.url)) return false;
-      if (re.query && !re.query.test(ctx.url.split('?')[1] ?? '')) return false;
-      if (re.body && !re.body.test(ctx.body.toString('utf8'))) return false;
-      if (re.header && !re.header.test(Object.entries(ctx.headers).map(([k, v]) => `${k}: ${v}`).join('\n'))) return false;
-      return true;
-    };
-    return decoy;
-  });
+  const rules = readPack(file);
+  // Exploits are checked before probes, so a request that carries the payload is never mistaken for a probe.
+  return [...rules.map(r => cveDecoy(r, r.match, r.response, false)), ...rules.filter(r => r.probe).map(r => cveDecoy(r, r.probe!, r.probeResponse, true))];
+}
+
+/** Headers and HTML that advertise the chosen CVEs' vulnerable versions, merged. */
+export function cveAdvertising(file: string | null, ids: string[]): { headers: Record<string, string>; html: string; ids: string[] } {
+  const wanted = new Set(ids.map(i => i.toUpperCase()));
+  const rules = readPack(file).filter(r => r.advertise && wanted.has(r.id.toUpperCase()));
+  const headers: Record<string, string> = {};
+  for (const r of rules) Object.assign(headers, r.advertise!.headers ?? {});
+  return { headers, html: rules.map(r => r.advertise!.html ?? '').join(''), ids: rules.map(r => r.id) };
 }
 
 export class DecoyRouter {
@@ -214,7 +270,10 @@ export class DecoyRouter {
       cooldownKey: `decoy:${d.id}:${ctx.path.toLowerCase()}`,
       detail: { decoy: d.id, decoyName: d.name, category: d.category },
     }];
-    if (d.category === 'admin' && ctx.method === 'POST') {
+    if (d.id === 'internal-api' && !env.authorized && presentedKey(ctx)) {
+      signals.push({ type: 'decoy_auth_attempt', weight: 35, severity: 'high', cooldownKey: `apikey:${d.id}`, detail: { decoy: d.id, decoyName: d.name } });
+    }
+    if (d.category === 'admin' && ctx.method === 'POST' && !env.authorized) {
       const form = new URLSearchParams(ctx.body.toString('utf8'));
       const user = form.get('log') ?? form.get('pma_username') ?? form.get('username') ?? form.get('email') ?? form.get('user') ?? '';
       const pass = form.get('pwd') ?? form.get('pma_password') ?? form.get('password') ?? form.get('pass') ?? '';
@@ -226,4 +285,9 @@ export class DecoyRouter {
     }
     return { res: d.handle(ctx, env), signals };
   }
+}
+
+/** Did the caller send something that looks like an API key or bearer token? */
+function presentedKey(ctx: ReqCtx): boolean {
+  return /^(bearer|token|basic)\s+\S{8,}/i.test(String(ctx.headers.authorization ?? '')) || String(ctx.headers['x-api-key'] ?? '').length >= 8;
 }

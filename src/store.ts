@@ -1,3 +1,4 @@
+import { levelOf } from './levels.js';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -182,7 +183,7 @@ function rowToActor(r: Row): Actor {
 function rowToEvent(r: Row): EasyPotEvent {
   return {
     id: String(r.id), ts: Number(r.ts), actorId: String(r.actor_id), ip: String(r.ip), method: String(r.method),
-    path: String(r.path), ua: String(r.ua), signal: String(r.signal), severity: r.severity as EasyPotEvent['severity'],
+    path: String(r.path), ua: String(r.ua), signal: String(r.signal), severity: r.severity as EasyPotEvent['severity'], level: levelOf(String(r.signal)),
     weight: Number(r.weight), score: Number(r.score), action: r.action as EasyPotEvent['action'],
     actorClass: r.actor_class as EasyPotEvent['actorClass'], detail: JSON.parse(String(r.detail ?? '{}')),
   };

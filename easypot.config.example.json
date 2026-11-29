@@ -1,10 +1,11 @@
 {
   "listen": { "host": "0.0.0.0", "port": 8080 },
   "upstream": "http://127.0.0.1:3000",
+  "decoyHosts": [],
   "preserveHost": true,
   "trustProxy": false,
   "siteName": "Acme",
-  "stack": ["generic", "wordpress", "php"],
+  "stack": ["auto"],
 
   "secret": "CHANGE-ME-long-random-string",
   "dataDir": "/var/lib/easypot",
@@ -20,7 +21,8 @@
     "enabled": true,
     "exclude": [],
     "probeUpstream": true,
-    "cvePack": "./rules/cve-pack.json"
+    "cvePack": "./rules/cve-pack.json",
+    "advertise": []
   },
 
   "tripwires": {
@@ -44,7 +46,7 @@
     "fileLog": { "enabled": true, "path": "/var/lib/easypot/events.jsonl", "minSeverity": "low" },
     "syslog": { "enabled": false, "host": "siem.internal", "port": 514, "protocol": "udp", "format": "json", "minSeverity": "low" },
     "webhooks": [
-      { "url": "https://hooks.slack.com/services/XXX/YYY/ZZZ", "type": "slack", "minSeverity": "medium", "report": "sessions" }
+      { "url": "https://hooks.slack.com/services/XXX/YYY/ZZZ", "type": "slack", "minSeverity": "medium", "report": "sessions", "minLevel": 2 }
     ],
     "sessionQuietSeconds": 45,
     "sessionMaxMinutes": 10,

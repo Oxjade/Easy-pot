@@ -64,6 +64,8 @@ export interface EasyPotEvent {
   ua: string;
   signal: string;
   severity: Severity;
+  /** 1 recon, 2 attack, 3 confirmed; see levels.ts. */
+  level: 0 | 1 | 2 | 3;
   weight: number;
   score: number;
   action: Action;

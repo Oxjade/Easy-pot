@@ -20,11 +20,17 @@ const MAX_INJECT_BYTES = 5 * 1024 * 1024;
 
 interface Deps {
   cfg: Config; engine: Engine; detectors: Detectors; tokens: Honeytokens; decoys: DecoyRouter; store: Store;
+  /** Vulnerable-version banners to show (see decoys.advertise). */
+  advertise?: { headers: Record<string, string>; html: string };
+  /** Where decoy hostnames are sent (the built-in fake app), and the banners they show. */
+  decoyHost?: { url: string; advertise: { headers: Record<string, string>; html: string } };
 }
 
 export class Proxy {
   readonly tripwires: Tripwires;
   private upstream: URL;
+  private decoyUpstream: URL | null;
+  private decoyAgent = new http.Agent({ keepAlive: true, maxSockets: 64 });
   private agent: http.Agent;
   /** Tripwire signature -> the visitor it was shown to. Most recently seen last, capped (see rememberSig()). */
   private sigOwners = new Map<string, string>();
@@ -33,6 +39,7 @@ export class Proxy {
   constructor(private d: Deps) {
     this.tripwires = new Tripwires(d.cfg);
     this.upstream = new URL(d.cfg.upstream);
+    this.decoyUpstream = d.decoyHost ? new URL(d.decoyHost.url) : null;
     this.agent = this.upstream.protocol === 'https:'
       ? new https.Agent({ keepAlive: true, maxSockets: 256 })
       : new http.Agent({ keepAlive: true, maxSockets: 256 });
@@ -100,14 +107,22 @@ export class Proxy {
     // Registration is answered even for blocked visitors: an agent that keeps telling us about
     // itself is worth listening to, and nothing it can do there touches the real site.
     const isCanary = tw.enabled && lowerPath.startsWith(tw.canaryPrefix.toLowerCase());
+    // A blocked visitor never reaches the real app again, but it can keep walking into decoys:
+    // each level deeper (exploit, login, using a leaked key) tells you more about who it is.
     const block = isCanary ? undefined : engine.blockFor(ctx);
-    if (block) {
+    if (block && !(cfg.decoys.enabled && decoys.match(ctx))) {
       engine.noteBlockedRequest(ctx, actor, block);
       done('blocked');
       return this.blockResponse(res, ctx);
     }
 
     const signals: Signal[] = [...detectors.analyze(ctx), ...tokens.detectReplay(ctx)];
+    const onDecoyHost = this.isDecoyHost(ctx);
+    if (onDecoyHost) {
+      // Nobody legitimate visits a decoy hostname: whoever is here found it by enumeration.
+      signals.push({ type: 'decoy_host_visit', weight: 40, severity: 'medium', classHint: 'bot', cooldownKey: `decoyhost:${this.hostOf(ctx)}`,
+        detail: { host: this.hostOf(ctx), decoyName: `Decoy host ${this.hostOf(ctx)}`, category: 'decoy_host' } });
+    }
     // Whoever was handed a replayed credential leaked it to (or is) the attacker: block them too.
     for (const s of signals) {
       const issuedTo = s.type === 'honeytoken_replay' ? s.detail?.issuedTo : undefined;
@@ -188,14 +203,16 @@ export class Proxy {
     // 5. Decoys.
     const decoy = cfg.decoys.enabled ? decoys.match(ctx) : undefined;
     if (decoy) {
-      const { res: dres, signals: dsig } = decoys.respond(decoy, ctx, this.decoyEnv);
+      // A planted credential in the request opens the next level of a gated decoy.
+      const authorized = signals.some(s => s.type === 'honeytoken_replay');
+      const { res: dres, signals: dsig } = decoys.respond(decoy, ctx, { ...this.decoyEnv, authorized });
       // Always serve the decoy, even if this hit tips the visitor into a block — revealing the
       // trap on the spot would teach the attacker; the block applies from the next request.
       const v = engine.evaluate(ctx, actor, [...signals, ...dsig]);
       done('decoy');
       fed(Buffer.byteLength(dres.body));
       if (v.action === 'tarpit' || v.action === 'labyrinth') await sleep(this.tarpitDelay(actor));
-      res.writeHead(dres.status, { ...dres.headers, 'cache-control': 'no-store', 'content-length': Buffer.byteLength(dres.body) });
+      res.writeHead(dres.status, { ...this.bannerHeaders(ctx), ...dres.headers, 'cache-control': 'no-store', 'content-length': Buffer.byteLength(dres.body) });
       res.end(ctx.method === 'HEAD' ? undefined : dres.body);
       return;
     }
@@ -221,7 +238,7 @@ export class Proxy {
       fed(page.length);
       return this.send(res, 200, 'text/html; charset=utf-8', page);
     }
-    done('forwarded');
+    done(onDecoyHost ? 'decoy' : 'forwarded');
     if (v.action === 'tarpit' || v.action === 'labyrinth') await sleep(this.tarpitDelay(actor));
     return this.forward(ctx, req, res, rest, actor);
   }
@@ -269,6 +286,22 @@ export class Proxy {
     res.on('close', stop);
   }
 
+  private banners(ctx: ReqCtx) { return this.isDecoyHost(ctx) ? this.d.decoyHost?.advertise : this.d.advertise; }
+
+  private bannerHeaders(ctx: ReqCtx): Record<string, string> {
+    return Object.fromEntries(Object.entries(this.banners(ctx)?.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
+  }
+
+  /** The hostname the visitor asked for (from the reverse proxy in front when it is trusted). */
+  private hostOf(ctx: ReqCtx): string {
+    const fwd = trustedHops(this.d.cfg.trustProxy) ? ctx.headers['x-forwarded-host'] : undefined;
+    return String(fwd ?? ctx.headers.host ?? '').split(',')[0]!.trim().toLowerCase().replace(/:\d+$/, '');
+  }
+
+  private isDecoyHost(ctx: ReqCtx): boolean {
+    return !!this.decoyUpstream && this.d.cfg.decoyHosts.includes(this.hostOf(ctx));
+  }
+
   private send(res: ServerResponse, status: number, type: string, body: string): void {
     res.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', 'content-length': Buffer.byteLength(body) });
     res.end(body);
@@ -303,14 +336,17 @@ export class Proxy {
 
   private forward(ctx: ReqCtx, req: IncomingMessage, res: ServerResponse, rest: IncomingMessage | null, actor: Actor | null): Promise<void> {
     return new Promise((resolve, reject) => {
-      const lib = this.upstream.protocol === 'https:' ? https : http;
+      const decoy = this.isDecoyHost(ctx) ? this.decoyUpstream : null;
+      const target = decoy ?? this.upstream;
+      const lib = target.protocol === 'https:' ? https : http;
       const headers = this.upstreamHeaders(ctx, actor);
+      if (decoy) headers.host = decoy.host;
       if (!rest) headers['content-length'] = String(ctx.body.length);
       if (ctx.method === 'GET' || ctx.method === 'HEAD') { if (!ctx.body.length) delete headers['content-length']; }
       const up = lib.request({
-        protocol: this.upstream.protocol, hostname: this.upstream.hostname, port: this.upstream.port || undefined,
-        method: ctx.method, path: ctx.url, headers, agent: this.agent,
-        servername: this.upstream.hostname,
+        protocol: target.protocol, hostname: target.hostname, port: target.port || undefined,
+        method: ctx.method, path: ctx.url, headers, agent: decoy ? this.decoyAgent : this.agent,
+        servername: target.hostname,
       }, upRes => {
         this.onUpstreamResponse(ctx, upRes, res, actor).then(resolve, reject);
       });
@@ -333,6 +369,7 @@ export class Proxy {
     }
     const headers: http.OutgoingHttpHeaders = {};
     for (const [k, v] of Object.entries(upRes.headers)) if (!HOP.has(k) && v !== undefined) headers[k] = v;
+    if (actor) Object.assign(headers, this.bannerHeaders(ctx));
 
     const type = String(upRes.headers['content-type'] ?? '');
     const len = Number(upRes.headers['content-length'] ?? 0);
@@ -370,7 +407,10 @@ export class Proxy {
     } catch {
       res.writeHead(status, headers); res.end(Buffer.concat(chunks)); return;
     }
-    const out = Buffer.from(this.tripwires.injectHtml(body.toString('utf8'), ctx), 'utf8');
+    let page = this.tripwires.injectHtml(body.toString('utf8'), ctx);
+    const banner = this.banners(ctx)?.html;
+    if (banner) { const i = page.toLowerCase().indexOf('</head>'); if (i !== -1) page = page.slice(0, i) + banner + page.slice(i); }
+    const out = Buffer.from(page, 'utf8');
     delete headers['content-encoding'];
     delete headers['etag'];
     headers['content-length'] = out.length;

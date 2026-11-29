@@ -17,6 +17,9 @@ EasyPot needs three connections to work fully:
 
 ## 1. Traffic in
 
+**Quickest path:** [`deploy/protect`](../deploy/protect/README.md). Point DNS at a server, set your app's address in `.env`, `docker compose up -d`. Caddy handles HTTPS; EasyPot detects your stack and can also serve decoy hostnames (`staging.`, `vpn.`) that catch attackers enumerating your DNS.
+
+
 EasyPot is a reverse proxy. It goes between whatever terminates TLS and your application. Set `upstream` to your app and `trustProxy` to the number of proxies in front of EasyPot.
 
 | Your setup | Put EasyPot | `trustProxy` |

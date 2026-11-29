@@ -1,3 +1,4 @@
+import { LEVEL_NAME } from '../levels.js';
 import dgram from 'node:dgram';
 import type { EventEmitter } from 'node:events';
 import net from 'node:net';
@@ -8,6 +9,8 @@ import type { Config, SyslogConfig, WebhookConfig } from '../config.js';
 import type { Block, EasyPotEvent, Severity } from '../types.js';
 import { SEVERITY_RANK } from '../types.js';
 
+/** Lowest attacker level a webhook alerts on; see levels.ts. */
+export const minLevel = (h: WebhookConfig) => h.minLevel ?? 2;
 const atLeast = (s: Severity, min: Severity) => SEVERITY_RANK[s] >= SEVERITY_RANK[min];
 
 /** Slack mrkdwn: attacker-controlled text must not create mentions (<!channel>) or links. */
@@ -35,13 +38,16 @@ export const MITRE: Record<string, { id: string; tactic: string }> = {
   attack_payload: { id: 'T1190', tactic: 'Initial Access' },
   id_enumeration: { id: 'T1087', tactic: 'Discovery' },
   scanner_tool: { id: 'T1595.002', tactic: 'Reconnaissance' },
+  cve_probe: { id: 'T1595.002', tactic: 'Reconnaissance' },
+  decoy_host_visit: { id: 'T1590.002', tactic: 'Reconnaissance' },
+  decoy_auth_attempt: { id: 'T1110', tactic: 'Credential Access' },
 };
 
 /** Flat JSON record. `srcip` is named so Wazuh's JSON decoder maps it natively (needed for active response). */
 export function toRecord(e: EasyPotEvent) {
   return {
     product: 'easypot', version: 1, timestamp: new Date(e.ts).toISOString(), id: e.id,
-    srcip: e.ip, actor: e.actorId, actor_class: e.actorClass, signal: e.signal, severity: e.severity,
+    srcip: e.ip, actor: e.actorId, actor_class: e.actorClass, signal: e.signal, severity: e.severity, level: e.level, level_name: LEVEL_NAME[e.level],
     score: e.score, action: e.action, method: e.method, url: e.path, user_agent: e.ua,
     mitre_id: MITRE[e.signal]?.id, mitre_tactic: MITRE[e.signal]?.tactic, detail: e.detail,
   };
@@ -97,7 +103,7 @@ class Webhooks {
   }
   async send(e: EasyPotEvent): Promise<void> {
     for (const h of this.hooks) {
-      if (reportMode(h) === 'sessions' || !atLeast(e.severity, h.minSeverity)) continue;
+      if (reportMode(h) === 'sessions' || !atLeast(e.severity, h.minSeverity) || e.level < minLevel(h)) continue;
       // One alert per visitor per signal per 10 minutes.
       const key = `${h.url}|${e.actorId}|${e.signal}`;
       if (Date.now() - (this.last.get(key) ?? 0) < 600_000) continue;
@@ -118,7 +124,7 @@ class Webhooks {
       text: `${icon} EasyPot [${this.siteName}] ${e.signal} from ${e.ip}`,
       blocks: [{ type: 'section', text: { type: 'mrkdwn', text:
         `${icon} *${e.signal.replace(/_/g, ' ')}* on *${this.siteName}*\n*Source:* \`${e.ip}\` (${e.actorClass}, score ${e.score})\n` +
-        `*Request:* \`${slackSafe(e.method, 10)} ${slackSafe(e.path, 200).replace(/`/g, 'ˋ')}\`\n*Action:* ${e.action}${extra}` } }],
+        `*Level:* ${e.level} · ${LEVEL_NAME[e.level]}\n*Request:* \`${slackSafe(e.method, 10)} ${slackSafe(e.path, 200).replace(/`/g, 'ˋ')}\`\n*Action:* ${e.action}${extra}` } }],
     };
   }
 }

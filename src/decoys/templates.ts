@@ -3,11 +3,11 @@ import { escapeHtml, randStr } from '../util.js';
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'app';
 
-export const envFile = (site: string, t: TokenSet) => `APP_NAME=${site.replace(/\s+/g, '')}
+export const envFile = (site: string, t: TokenSet, origin = `https://${slug(site)}.com`) => `APP_NAME=${site.replace(/\s+/g, '')}
 APP_ENV=production
 APP_KEY=${t.app_key}
 APP_DEBUG=false
-APP_URL=https://${slug(site)}.com
+APP_URL=${origin}
 
 LOG_CHANNEL=stack
 LOG_LEVEL=error
@@ -33,8 +33,13 @@ STRIPE_SECRET=${t.stripe_key}
 
 GITHUB_DEPLOY_TOKEN=${t.github_token}
 JWT_SECRET=${t.api_key}
+ADMIN_URL=${origin}/admin
 ADMIN_EMAIL=ops@${slug(site)}.com
 ADMIN_PASSWORD=${t.admin_password}
+
+# service-to-service; rotate quarterly
+INTERNAL_API_URL=${origin}/api/internal/users
+INTERNAL_API_KEY=${t.api_key}
 `;
 
 export const awsCredentials = (t: TokenSet) => `[default]
@@ -260,3 +265,27 @@ services:
     environment:
       POSTGRES_PASSWORD: ${t.db_password}
 `;
+
+/** What a gated internal endpoint says to a caller without a valid key. */
+export const apiUnauthorized = (presented: boolean) => ({
+  error: presented ? 'invalid_api_key' : 'unauthorized',
+  message: presented ? 'The API key provided is invalid or has been revoked.' : 'Authentication required. Send Authorization: Bearer <INTERNAL_API_KEY> or X-API-Key.',
+  docs: '/api/docs',
+});
+
+/** The admin console behind a decoy login, shown only to someone who signs in with a planted password. */
+export const adminDashboard = (site: string, t: TokenSet, origin: string) => {
+  const s = escapeHtml(site);
+  const rows = ['superadmin', 'admin', 'admin', 'support', 'billing'].map((role, i) =>
+    `<tr><td>${1000 + i * 37}</td><td>${['admin', 'ops', 'j.miller', 'support', 'billing'][i]}@${slug(site)}.com</td><td>${role}</td><td>${['2FA', '2FA', 'password', '2FA', 'SSO'][i]}</td><td>2026-11-${String(20 + i).padStart(2, '0')}</td></tr>`).join('');
+  return page(`${site} Admin · Dashboard`, `<div style="max-width:960px;margin:24px auto;background:#fff;border:1px solid #ddd;border-radius:4px;padding:24px 28px">
+<h2 style="margin:0 0 4px">${s} Admin</h2><p style="color:#666;margin:0 0 20px;font-size:13px">Signed in as ops@${slug(site)}.com · production</p>
+<h3>Users</h3><table><tr><th>ID</th><th>Email</th><th>Role</th><th>Auth</th><th>Last login</th></tr>${rows}</table>
+<h3>API keys</h3><table><tr><th>Service</th><th>Key</th><th>Scope</th></tr>
+<tr><td>internal-api</td><td><code>${t.api_key}</code></td><td>read/write all tenants</td></tr>
+<tr><td>stripe</td><td><code>${t.stripe_key}</code></td><td>payments</td></tr>
+<tr><td>deploy</td><td><code>${t.github_token}</code></td><td>repo, workflow</td></tr></table>
+<h3>Operations</h3><ul><li><a href="${origin}/api/v1/admin/export">Full database export (JSON)</a> (requires internal API key)</li>
+<li><a href="${origin}/backups/latest.sql">Latest nightly backup</a></li><li><a href="${origin}/api/v1/keys">Rotate service keys</a></li></ul></div>`,
+  'table{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:18px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #eee}th{color:#555;font-weight:600}code{font-size:12px}h3{font-size:15px;margin:18px 0 8px}');
+};
