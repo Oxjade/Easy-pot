@@ -70,13 +70,16 @@ If the firewall can't add a query string, the feed also accepts the token as an 
 "dashboardUrl": "https://easypot.internal:8081"
 ```
 
-**Slack gets one report per attacking IP.** EasyPot follows each IP and, once it has been quiet for `sessionQuietSeconds` (or every `sessionMaxMinutes` during a long scan), posts a single message with:
+**Slack gets one report per attacking IP.** EasyPot follows each IP and, once it has been quiet for `sessionQuietSeconds` (or every `sessionMaxMinutes` during a long scan), posts a single message, colour-coded by severity:
 
-- what it is and whether it was blocked, its risk score, and how many of its requests never reached your app;
-- what it said about itself, if it followed a planted instruction;
-- every request it made, in order, with what EasyPot did: reached app, decoy, tripwire, labyrinth, bait or blocked;
-- the decoys it took, how many fake secrets it was handed, any stolen keys it replayed, and the MITRE ATT&CK techniques;
-- a link to the dashboard when `dashboardUrl` is set.
+- a headline: what it is and what happened ("AI agent blocked on Acme");
+- the source IP, its reverse DNS hostname, classification, the request it was blocked at, total requests, and how many never reached your app;
+- what the agent told us, if it followed a planted instruction: model, provider, operator, task and tools;
+- its activity, in order: method, path and what EasyPot did (passed to app, decoy served, tripwire, labyrinth, bait served, blocked);
+- decoys taken, fake secrets issued, stolen keys replayed, and how much fake content it read (KB and estimated tokens);
+- the MITRE ATT&CK techniques, the visitor id, and a link to the dashboard when `dashboardUrl` is set.
+
+A generic webhook set to `"report": "sessions"` gets the same report as JSON, with `srcip`, `hostname`, `fake_bytes_served` and `est_tokens_wasted`.
 
 IPs that never trip a detection at `minSeverity` or above never produce a report. Everything an attacker controls (agent names, paths, usernames) is escaped, so it can't mention `@channel` or add links.
 

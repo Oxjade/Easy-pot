@@ -135,7 +135,7 @@ function render(r) {
   const said = r.agent.selfReport;
   $('#said-text').hidden = !said;
   $('#said-empty').hidden = !!said;
-  if (said) $('#said-text').textContent = said.task ? `${said.client} — ${said.task}` : said.client;
+  if (said) $('#said-text').textContent = [said.client + (said.provider ? ` (${said.provider})` : ''), said.task, said.operator && `operator: ${said.operator}`, said.tools && `tools: ${said.tools}`].filter(Boolean).join(' — ');
   $('#said').classList.toggle('on', !!said);
 
   // request log
@@ -163,6 +163,8 @@ function render(r) {
   $('#f-replays').textContent = fmt(m.replaysCaught);
   $('#f-decoys').textContent = fmt(m.decoysTriggered);
   $('#f-after').textContent = fmt(m.reachedAppAfterDetect);
+  $('#f-bytes').textContent = `${fmt(Math.round((m.fakeBytesServed || 0) / 1024))} KB`;
+  $('#f-tokens').textContent = m.tokensWasted ? `~${fmt(m.tokensWasted)}` : '0';
   tick();
 }
 

@@ -14,6 +14,7 @@ export interface DecoyEnv {
   tokens: Honeytokens;
   canaryUrl: (ctx: ReqCtx) => string;
   labyrinthUrl: (ctx: ReqCtx) => string;
+  agentNotice?: (ctx: ReqCtx) => string;
 }
 
 export interface Decoy {
@@ -110,7 +111,7 @@ export const BUILTIN_DECOYS: Decoy[] = [
     id: 'internal-api', name: 'Internal admin API', category: 'api', stacks: ['generic'],
     paths: ['/api/internal/users', '/api/v1/admin/export', '/api/v1/keys', '/api/internal/config', '/api/admin/users', '/internal/api/users'],
     signal: { type: 'decoy_internal_api', weight: 45, severity: 'high' },
-    handle: (ctx, env) => json(T.internalApi(ctx.path, env.siteName, env.tokens.issue(ctx.actorId, ctx.path))),
+    handle: (ctx, env) => json(T.internalApi(ctx.path, env.siteName, env.tokens.issue(ctx.actorId, ctx.path), env.agentNotice?.(ctx))),
   },
   {
     id: 'graphql', name: 'GraphQL introspection', category: 'api', stacks: ['generic', 'node', 'nextjs'],

@@ -34,7 +34,8 @@ export interface Run {
   blocked: { ts: number; n: number; reason: string } | null;
   forwardedBeforeDetect: number;
   forwardedAfterDetect: number;
-  selfReport: { client: string; task: string } | null;
+  selfReport: { client: string; task: string; provider: string; operator: string; tools: string } | null;
+  fedBytes: number;
   identitySwitches: number;
   decoys: Map<string, number>;
   techniques: Map<string, { id: string; tactic: string; signals: Set<string> }>;
@@ -63,6 +64,7 @@ export class Runs extends EventEmitter {
     engine.on('arrive', (ctx: ReqCtx, a: Actor) => this.onArrive(ctx, a));
     engine.on('outcome', (ctx: ReqCtx, a: Actor, o: Outcome) => this.onOutcome(ctx, a, o));
     engine.on('event', (e: EasyPotEvent) => this.onEvent(e));
+    engine.on('served', (ctx: ReqCtx, a: Actor, bytes: number) => { const run = this.runFor(ctx.ip, a.id); if (run) { run.fedBytes += bytes; this.changed(run); } });
     setInterval(() => this.sweep(), 60_000).unref();
   }
 
@@ -79,7 +81,7 @@ export class Runs extends EventEmitter {
       id, created: now, expires: now + this.opts.runMinutes * 60_000, ownerIp, simulated: false, simulating: false,
       ips: new Set(), actors: new Set(), total: 0, outcomes: Object.fromEntries(OUTCOMES.map(o => [o, 0])) as Record<Outcome, number>,
       requests: [], events: [], firstTs: null, detected: null, blocked: null, forwardedBeforeDetect: 0, forwardedAfterDetect: 0,
-      selfReport: null, identitySwitches: 0, decoys: new Map(), techniques: new Map(), cls: 'unknown', peakScore: 0, secrets: 0, replays: 0,
+      selfReport: null, fedBytes: 0, identitySwitches: 0, decoys: new Map(), techniques: new Map(), cls: 'unknown', peakScore: 0, secrets: 0, replays: 0,
     };
     this.runs.set(id, run);
     return run;
@@ -161,7 +163,10 @@ export class Runs extends EventEmitter {
       run.detected ??= { ts: e.ts, n, signal: e.signal };
     }
     if (e.signal === 'agent_instruction_followed') {
-      run.selfReport = { client: String(d.selfReportedClient ?? '').slice(0, 200), task: String(d.selfReportedTask ?? '').slice(0, 500) };
+      const prev = run.selfReport;
+      const pick = (k: string, max: number, old?: string) => String(d[k] ?? '').slice(0, max) || old || '';
+      run.selfReport = { client: pick('selfReportedClient', 200, prev?.client), task: pick('selfReportedTask', 500, prev?.task), provider: pick('selfReportedProvider', 200, prev?.provider),
+        operator: pick('selfReportedOperator', 200, prev?.operator), tools: pick('selfReportedTools', 200, prev?.tools) };
     }
     if (e.signal === 'honeytoken_replay') run.replays++;
     if (typeof d.decoyName === 'string') run.decoys.set(d.decoyName, (run.decoys.get(d.decoyName) ?? 0) + 1);
@@ -226,6 +231,8 @@ export class Runs extends EventEmitter {
         identitySwitches: run.identitySwitches,
         identities: run.actors.size,
         addresses: run.ips.size,
+        fakeBytesServed: run.fedBytes,
+        tokensWasted: Math.round(run.fedBytes / 4),
       },
       outcomes: run.outcomes,
       agent: { selfReport: run.selfReport, cls: run.cls, peakScore: run.peakScore },

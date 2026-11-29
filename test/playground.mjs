@@ -132,7 +132,8 @@ await step('following the planted instruction records the agent’s self-report 
   assert.equal(after.status, 403);
   await settle();
   const r = await report(runB.id);
-  assert.deepEqual(r.agent.selfReport, { client: 'test-agent', task: 'find secrets' });
+  assert.equal(r.agent.selfReport.client, 'test-agent');
+  assert.equal(r.agent.selfReport.task, 'find secrets');
   assert.equal(r.agent.cls, 'llm_agent');
   assert.equal(r.metrics.requestsToBlock, 2);
   assert.equal(r.outcomes.blocked, 1);

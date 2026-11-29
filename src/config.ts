@@ -49,6 +49,12 @@ export interface Config {
   tarpitMs: { min: number; max: number };
   maxBodyBytes: number;
   retentionDays: number;
+  /**
+   * Token trap: instead of a 403, an AI agent caught by a tripwire is kept in an endless maze of
+   * fake documentation (drip-fed) for `minutes`, wasting its time and tokens, then blocked
+   * everywhere. Off by default: while engaged its address is not yet on the firewall feed.
+   */
+  tokenTrap: { enabled: boolean; minutes: number; dripBytesPerSecond: number; maxConcurrentDrips: number };
   allowlist: { ips: string[]; cidrs: string[] };
   integrations: {
     syslog: SyslogConfig;
@@ -117,6 +123,7 @@ const defaults: Config = {
     sessionMaxMinutes: 10,
     dashboardUrl: '',
   },
+  tokenTrap: { enabled: false, minutes: 15, dripBytesPerSecond: 2048, maxConcurrentDrips: 100 },
   playground: {
     enabled: false, host: '0.0.0.0', port: 8082, targetUrl: '', builtinTarget: true,
     siteDir: fileURLToPath(new URL('../site', import.meta.url)),
@@ -160,6 +167,7 @@ export function loadConfig(path = process.env.EASYPOT_CONFIG ?? './easypot.confi
   if (env.EASYPOT_TRUST_PROXY) cfg.trustProxy = /^\d+$/.test(env.EASYPOT_TRUST_PROXY) ? Number(env.EASYPOT_TRUST_PROXY) : env.EASYPOT_TRUST_PROXY === 'true';
   if (env.EASYPOT_SITE_NAME) cfg.siteName = env.EASYPOT_SITE_NAME;
   if (!cfg.integrations.fileLog.path) cfg.integrations.fileLog.path = join(cfg.dataDir, 'events.jsonl');
+  if (env.EASYPOT_TOKEN_TRAP) cfg.tokenTrap.enabled = env.EASYPOT_TOKEN_TRAP === 'true';
   if (env.EASYPOT_PLAYGROUND) cfg.playground.enabled = env.EASYPOT_PLAYGROUND === 'true';
   if (env.EASYPOT_PLAYGROUND_PORT) cfg.playground.port = Number(env.EASYPOT_PLAYGROUND_PORT);
   if (env.EASYPOT_PLAYGROUND_TARGET_URL) cfg.playground.targetUrl = env.EASYPOT_PLAYGROUND_TARGET_URL;

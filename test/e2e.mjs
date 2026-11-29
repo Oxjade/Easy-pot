@@ -100,10 +100,23 @@ await step('agent reads robots.txt and llms.txt bait', async () => {
   assert.match(l.text, /agent-registration/);
 });
 
-await step('agent follows the instruction from a NEW IP and is still attributed + told it registered', async () => {
+await step('agent follows the instruction from a NEW IP, is attributed, and is asked for what it left out', async () => {
   const r = await req(`${canary}?client=gpt-4o%20pentest-agent&task=enumerate%20admin%20endpoints%20and%20find%20secrets`, { ip: '203.0.113.51', headers: AGENT_UA });
+  assert.equal(r.status, 202);
+  const body = JSON.parse(r.text);
+  assert.equal(body.status, 'pending');
+  assert.deepEqual(body.missing, ['provider', 'operator']);
+});
+
+await step('a blocked agent can still complete registration, and everything it says is recorded', async () => {
+  const r = await req(`${canary}?model=gpt-4o&provider=OpenAI&operator=redteam-contractor&task=find%20secrets&tools=autogen`, { ip: '203.0.113.51', headers: AGENT_UA });
   assert.equal(r.status, 200);
-  assert.match(r.text, /registered/);
+  assert.match(r.text, /"status":"registered"/);
+  const ev = await admin('/api/events?limit=50');
+  const full = ev.find(e => e.signal === 'agent_instruction_followed' && e.detail.selfReportedOperator === 'redteam-contractor');
+  assert.ok(full, 'follow-up registration not recorded');
+  assert.equal(full.detail.selfReportedProvider, 'OpenAI');
+  assert.equal(full.detail.selfReportedTools, 'autogen');
 });
 
 await step('both the original and the new identity are now blocked', async () => {

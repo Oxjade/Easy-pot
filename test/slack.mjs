@@ -67,30 +67,37 @@ await step('an attacking IP and a normal visitor send traffic', async () => {
   await req(`${canary}?client=${encodeURIComponent('<!channel> gpt-4o')}&task=${encodeURIComponent('see <https://evil.example|your invoice>')}`, AGENT, { 'user-agent': 'python-httpx/0.27.0' });
   const after = await req('/.git/config', AGENT, { 'user-agent': 'python-httpx/0.27.0' });
   assert.equal(after.status, 403);
-  await wait(2200); // sessionQuietSeconds is 1
+  await wait(3500); // sessionQuietSeconds is 1, plus up to 1.5 s for reverse DNS
 });
 
-let report;
-await step('the attacking IP gets exactly one Slack report, with everything it touched in order', async () => {
+let report, blocks, flat;
+await step('the attacking IP gets exactly one Slack report, with its IP up front and everything it touched in order', async () => {
   const mine = received.slack.filter(m => m.text.includes(AGENT));
   assert.equal(mine.length, 1, `got ${mine.length} reports`);
   report = mine[0];
-  const all = JSON.stringify(report.blocks);
-  assert.match(report.blocks[0].text.text, new RegExp(`AI agent blocked: ${AGENT.replace(/\./g, '\\.')}`));
-  const touched = report.blocks.find(b => b.text?.text.startsWith('*What it touched*')).text.text;
-  const order = ['GET   /', '/robots.txt', '/.env', '/.well-known/agent-registration/', '/.git/config'].map(p => touched.indexOf(p));
-  assert.ok(order.every((v, i) => v >= 0 && (i === 0 || v > order[i - 1])), `paths out of order or missing:\n${touched}`);
-  assert.match(touched, /\/\.env\s+decoy\s+Exposed \.env file/);
-  assert.match(touched, /\/\.git\/config\s+blocked/);
-  assert.match(all, /Fake secrets handed out:\* 9/);
-  assert.match(all, /T1552\.001/);
-  assert.match(all, /<https:\/\/easypot\.internal:8081\|Open dashboard>/);
+  assert.equal(report.attachments[0].color, '#D92D20');
+  blocks = report.attachments[0].blocks;
+  flat = JSON.stringify(blocks);
+  assert.equal(blocks[0].text.text, '*AI agent blocked on Acme*');
+  const fields = blocks[1].fields.map(f => f.text);
+  assert.ok(fields.includes(`*Source IP*\n\`${AGENT}\``), fields.join(' | '));
+  assert.ok(fields.some(f => f.startsWith('*Hostname*\n')));
+  assert.ok(fields.some(f => /^\*Status\*\nBlocked after request \d+$/.test(f)));
+  const activity = blocks.find(b => b.text?.text.startsWith('*Activity*')).text.text;
+  const order = ['`GET /`', '`GET /robots.txt`', '`GET /.env`', '`GET /.well-known/agent-registration/', '`GET /.git/config`'].map(p => activity.indexOf(p));
+  assert.ok(order.every((v, i) => v >= 0 && (i === 0 || v > order[i - 1])), `paths out of order or missing:\n${activity}`);
+  assert.match(activity, /`GET \/\.env`  Decoy served: Exposed \.env file/);
+  assert.match(activity, /`GET \/\.git\/config`  Blocked/);
+  assert.match(flat, /Fake secrets issued\*\\n9/);
+  assert.match(flat, /Fake content served\*\\n\d+ KB, about [\d,]+ tokens/);
+  assert.match(flat, /MITRE ATT&CK [^"]*T1552\.001/);
+  assert.match(flat, /<https:\/\/easypot\.internal:8081\|Open in EasyPot>/);
 });
 
 await step('attacker-controlled text cannot ping the channel or add links', async () => {
-  const said = report.blocks.find(b => b.text?.text.startsWith('*What it said about itself*')).text.text;
-  assert.match(said, /&lt;!channel&gt; gpt-4o/);
-  assert.match(said, /&lt;https:\/\/evil\.example\|your invoice&gt;/);
+  const said = blocks.find(b => b.text?.text.startsWith('*What the agent told us*')).text.text;
+  assert.match(said, /Model: &lt;!channel&gt; gpt-4o/);
+  assert.match(said, /Task: see &lt;https:\/\/evil\.example\|your invoice&gt;/);
   assert.doesNotMatch(JSON.stringify(report), /<!channel>|<https:\/\/evil/);
 });
 

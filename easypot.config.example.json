@@ -36,6 +36,7 @@
   "blockTtlMinutes": 1440,
   "blockMode": "403",
   "tarpitMs": { "min": 1500, "max": 8000 },
+  "tokenTrap": { "enabled": false, "minutes": 15, "dripBytesPerSecond": 2048, "maxConcurrentDrips": 100 },
 
   "allowlist": { "ips": [], "cidrs": ["10.0.0.0/8"] },
 

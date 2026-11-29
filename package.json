@@ -11,7 +11,7 @@
     "start": "node --disable-warning=ExperimentalWarning dist/index.js",
     "dev": "tsc -p tsconfig.json && node --disable-warning=ExperimentalWarning dist/index.js",
     "demo": "tsc -p tsconfig.json && node scripts/demo.mjs",
-    "test": "tsc -p tsconfig.json && node --disable-warning=ExperimentalWarning test/e2e.mjs && node --disable-warning=ExperimentalWarning test/playground.mjs && node --disable-warning=ExperimentalWarning test/slack.mjs",
+    "test": "tsc -p tsconfig.json && node --disable-warning=ExperimentalWarning test/e2e.mjs && node --disable-warning=ExperimentalWarning test/playground.mjs && node --disable-warning=ExperimentalWarning test/slack.mjs && node --disable-warning=ExperimentalWarning test/tokentrap.mjs",
     "playground": "tsc -p tsconfig.json && EASYPOT_PLAYGROUND=true EASYPOT_TRUST_PROXY=true node --disable-warning=ExperimentalWarning dist/index.js"
   },
   "devDependencies": {

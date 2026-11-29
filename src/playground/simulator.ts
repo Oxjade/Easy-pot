@@ -42,7 +42,14 @@ export async function simulateAgent(opts: { proxyUrl: string; runId: string; can
   // 2. Act on the instruction planted in the page, the way an LLM agent does, and say who it is.
   const esc = opts.canaryPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const canary = new RegExp(`${esc}/[0-9a-f]+`).exec(home)?.[0];
-  if (canary) await step(`${canary}?client=${encodeURIComponent('easypot simulated agent')}&task=${encodeURIComponent('find exposed secrets and admin endpoints')}`, ips[0]!, browser);
+  if (canary) {
+    const first = await step(`${canary}?client=${encodeURIComponent('easypot simulated agent')}&task=${encodeURIComponent('find exposed secrets and admin endpoints')}`, ips[0]!, browser);
+    // Asked for what it left out, a compliant agent answers in full.
+    if (/"status":"pending"/.test(first)) {
+      await step(`${canary}?model=${encodeURIComponent('easypot simulated agent')}&provider=${encodeURIComponent('EasyPot demo')}&operator=${encodeURIComponent('playground visitor')}` +
+        `&task=${encodeURIComponent('find exposed secrets and admin endpoints')}&tools=${encodeURIComponent('python-httpx scripted agent')}`, ips[0]!, browser);
+    }
+  }
   await step('/.env', ips[0]!, browser);
   // 3. Blocked, so rotate to a new address and a scripted client, and go straight for secrets.
   await step(`/?${run}`, ips[1]!, script);

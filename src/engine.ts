@@ -17,6 +17,8 @@ export class Engine extends EventEmitter {
   private blocks = new Map<string, Block>();
   private cooldowns = new Map<string, number>();
   private lastBlockedLog = new Map<string, number>();
+  /** Token trap: actor id or address -> held in the labyrinth until this time, then blocked. */
+  private engaged = new Map<string, number>();
 
   constructor(private cfg: Config, private store: Store) {
     super();
@@ -92,7 +94,12 @@ export class Engine extends EventEmitter {
     if (a.cls === 'unknown' && a.requests >= 3 && a.score === 0 && ctx.headers['sec-fetch-mode']) a.cls = 'human';
 
     let action = this.actionFor(a.score);
-    if (conclusive && this.cfg.autoBlock) action = 'block';
+    const trap = this.cfg.tokenTrap.enabled && this.cfg.autoBlock;
+    if (trap && (this.isEngaged(ctx) || conclusive?.type === 'agent_instruction_followed')) {
+      // Keep the agent busy in the labyrinth instead of telling it it was caught.
+      if (!this.isEngaged(ctx)) this.engage(ctx, a);
+      action = 'labyrinth';
+    } else if (conclusive && this.cfg.autoBlock) action = 'block';
     if (action === 'block' && !this.blockFor(ctx)) {
       const reason = conclusive ? conclusive.type : `risk score ${Math.round(a.score)}`;
       this.addBlock({ target: ctx.ip, kind: 'ip', reason, created: ctx.ts, expires: ctx.ts + this.cfg.blockTtlMinutes * 60_000, source: 'auto' });
@@ -107,6 +114,27 @@ export class Engine extends EventEmitter {
     }
     this.store.touch(a);
     return { actor: a, action, events };
+  }
+
+  isEngaged(ctx: Pick<ReqCtx, 'ip' | 'actorId'>): boolean {
+    const now = Date.now();
+    return [ctx.actorId, ctx.ip].some(k => (this.engaged.get(k) ?? 0) > now);
+  }
+
+  /** Hold this visitor in the token trap, then block it everywhere when the time is up. */
+  private engage(ctx: ReqCtx, a: Actor): void {
+    const until = ctx.ts + this.cfg.tokenTrap.minutes * 60_000;
+    this.engaged.set(a.id, until);
+    this.engaged.set(ctx.ip, until);
+    const ip = ctx.ip;
+    setTimeout(() => {
+      this.engaged.delete(a.id);
+      this.engaged.delete(ip);
+      const now = Date.now();
+      const reason = 'agent_instruction_followed (after token trap)';
+      this.addBlock({ target: ip, kind: 'ip', reason, created: now, expires: now + this.cfg.blockTtlMinutes * 60_000, source: 'auto' });
+      this.addBlock({ target: a.id, kind: 'actor', reason, created: now, expires: now + this.cfg.blockTtlMinutes * 60_000, source: 'auto' });
+    }, Math.max(0, until - Date.now())).unref();
   }
 
   actionFor(score: number): Action {

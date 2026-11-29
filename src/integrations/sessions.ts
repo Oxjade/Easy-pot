@@ -1,3 +1,4 @@
+import { reverse } from 'node:dns/promises';
 import type { Config, WebhookConfig } from '../config.js';
 import type { Engine } from '../engine.js';
 import type { Honeytokens } from '../honeytokens.js';
@@ -9,8 +10,9 @@ const MAX_SESSIONS = 10_000;
 const MAX_REQUESTS_KEPT = 120;
 const CLASS_RANK: Record<ActorClass, number> = { unknown: 0, human: 1, crawler: 2, bot: 3, scanner: 4, llm_agent: 5 };
 const CLASS_LABEL: Record<ActorClass, string> = { llm_agent: 'AI agent', scanner: 'Scanner', bot: 'Bot', crawler: 'Crawler', human: 'Visitor', unknown: 'Visitor' };
-const OUTCOME_LABEL: Record<Outcome, string> = { forwarded: 'reached app', decoy: 'decoy', tripwire: 'tripwire', labyrinth: 'labyrinth', bait: 'bait', blocked: 'blocked' };
-const ICON: Record<Severity, string> = { info: '⚪', low: '🔵', medium: '🟡', high: '🟠', critical: '🔴' };
+const OUTCOME_LABEL: Record<Outcome, string> = { forwarded: 'Passed to app', decoy: 'Decoy served', tripwire: 'Tripwire', labyrinth: 'Labyrinth', bait: 'Bait served', blocked: 'Blocked' };
+/** Slack attachment colour bar by severity. */
+const COLOR: Record<Severity, string> = { info: '#98A2B3', low: '#98A2B3', medium: '#FDB022', high: '#F79009', critical: '#D92D20' };
 
 interface Touch { ts: number; method: string; path: string; outcome: Outcome; note: string }
 interface Session {
@@ -26,7 +28,9 @@ interface Session {
   cls: ActorClass;
   score: number;
   blocked: boolean;
-  selfReport: { client: string; task: string } | null;
+  selfReport: { model: string; provider: string; operator: string; task: string; tools: string } | null;
+  fedBytes: number;
+  blockedAt: number | null;
   decoys: Set<string>;
   replays: string[];
   techniques: Set<string>;
@@ -49,6 +53,7 @@ export class SessionReporter {
     this.hooks = cfg.integrations.webhooks.filter(h => reportMode(h) !== 'events');
     engine.on('event', (e: EasyPotEvent) => this.onEvent(e));
     engine.on('outcome', (ctx: ReqCtx, a: Actor, o: Outcome) => this.onOutcome(ctx, a, o));
+    engine.on('served', (ctx: ReqCtx, _a: Actor, bytes: number) => { if (this.active) this.session(ctx.ip, ctx.ts).fedBytes += bytes; });
   }
 
   get active(): boolean { return this.hooks.length > 0; }
@@ -58,7 +63,7 @@ export class SessionReporter {
     if (!s) {
       if (this.sessions.size >= MAX_SESSIONS) this.flush(this.sessions.keys().next().value!);
       s = { ip, actors: new Set(), first: ts, last: ts, total: 0, outcomes: {}, touches: [], pending: [], severity: 'info', cls: 'unknown',
-        score: 0, blocked: false, selfReport: null, decoys: new Set(), replays: [], techniques: new Set() };
+        score: 0, blocked: false, selfReport: null, fedBytes: 0, blockedAt: null, decoys: new Set(), replays: [], techniques: new Set() };
       this.sessions.set(ip, s);
     }
     return s;
@@ -72,9 +77,15 @@ export class SessionReporter {
     if (SEVERITY_RANK[e.severity] > SEVERITY_RANK[s.severity]) s.severity = e.severity;
     if (CLASS_RANK[e.actorClass] > CLASS_RANK[s.cls]) s.cls = e.actorClass;
     s.score = Math.max(s.score, e.score);
-    if (e.action === 'block') s.blocked = true;
+    if (e.action === 'block') { s.blocked = true; s.blockedAt ??= s.total + 1; }
     if (typeof d.decoyName === 'string') s.decoys.add(d.decoyName);
-    if (e.signal === 'agent_instruction_followed') s.selfReport = { client: String(d.selfReportedClient ?? ''), task: String(d.selfReportedTask ?? '') };
+    if (e.signal === 'agent_instruction_followed') {
+      // Keep the most complete answer: agents often fill in more on a second try.
+      const prev = s.selfReport;
+      const pick = (k: string, old?: string) => String(d[k] ?? '') || old || '';
+      s.selfReport = { model: pick('selfReportedClient', prev?.model), provider: pick('selfReportedProvider', prev?.provider), operator: pick('selfReportedOperator', prev?.operator),
+        task: pick('selfReportedTask', prev?.task), tools: pick('selfReportedTools', prev?.tools) };
+    }
     if (e.signal === 'honeytoken_replay') s.replays.push(String(d.kind ?? 'credential'));
     const m = MITRE[e.signal];
     if (m) s.techniques.add(m.id);
@@ -91,7 +102,7 @@ export class SessionReporter {
     s.last = ctx.ts;
     s.total++;
     s.outcomes[outcome] = (s.outcomes[outcome] ?? 0) + 1;
-    if (outcome === 'blocked') s.blocked = true;
+    if (outcome === 'blocked') { s.blocked = true; s.blockedAt ??= s.total; }
     s.score = Math.max(s.score, Math.round(a.score));
     if (s.touches.length < MAX_REQUESTS_KEPT) s.touches.push({ ts: ctx.ts, method: ctx.method, path: ctx.url, outcome, note: [...new Set(s.pending)].join(', ') });
     s.pending = [];
@@ -108,59 +119,84 @@ export class SessionReporter {
     clearTimeout(s.timer);
     this.sessions.delete(ip);
     if (!s.total) return;
+    const hooks = this.hooks.filter(h => SEVERITY_RANK[s.severity] >= SEVERITY_RANK[h.minSeverity]);
+    if (!hooks.length) return;
     const secrets = Math.max(0, ...[...s.actors].map(id => this.tokens.issuedCount(id)));
-    for (const h of this.hooks) {
-      if (SEVERITY_RANK[s.severity] < SEVERITY_RANK[h.minSeverity]) continue;
-      const body = h.type === 'slack' ? this.slack(s, secrets) : this.record(s, secrets);
-      fetch(h.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) })
-        .catch(err => console.error('[easypot] session report:', err.message));
-    }
+    void hostnameFor(s.ip).then(host => {
+      for (const h of hooks) {
+        const body = h.type === 'slack' ? this.slack(s, secrets, host) : this.record(s, secrets, host);
+        fetch(h.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) })
+          .catch(err => console.error('[easypot] session report:', err.message));
+      }
+    });
   }
 
   /** Send everything still open, e.g. on shutdown. */
   flushAll(): void { for (const ip of [...this.sessions.keys()]) this.flush(ip); }
 
-  private record(s: Session, secrets: number) {
+  private record(s: Session, secrets: number, host: string | null) {
     return {
-      product: 'easypot', type: 'session', site: this.cfg.siteName, srcip: s.ip, visitors: [...s.actors], class: s.cls,
+      product: 'easypot', type: 'session', site: this.cfg.siteName, srcip: s.ip, hostname: host, visitors: [...s.actors], class: s.cls,
       severity: s.severity, score: s.score, blocked: s.blocked, first_seen: new Date(s.first).toISOString(), last_seen: new Date(s.last).toISOString(),
       requests: s.total, outcomes: s.outcomes, self_report: s.selfReport, decoys: [...s.decoys], secrets_issued: secrets,
-      replays: s.replays, mitre: [...s.techniques],
+      replays: s.replays, fake_bytes_served: s.fedBytes, est_tokens_wasted: Math.round(s.fedBytes / 4), mitre: [...s.techniques],
       touched: s.touches.map(t => ({ time: new Date(t.ts).toISOString(), method: t.method, path: t.path.slice(0, 500), outcome: t.outcome, note: t.note })),
     };
   }
 
-  private slack(s: Session, secrets: number) {
+  private slack(s: Session, secrets: number, host: string | null) {
     const who = CLASS_LABEL[s.cls];
     const status = s.blocked ? 'blocked' : 'detected';
     const secs = Math.max(1, Math.round((s.last - s.first) / 1000));
-    const lines = s.touches.slice(0, 20).map(t => {
-      const out = OUTCOME_LABEL[t.outcome];
-      return `${inCode(t.method, 7).padEnd(5)} ${inCode(t.path, 60).padEnd(46)} ${out}${t.note ? `  ${inCode(t.note, 70)}` : ''}`;
-    });
-    const more = s.total - lines.length;
-    const took = [
-      s.decoys.size ? `*Decoys taken:* ${slackSafe([...s.decoys].join(', '), 400)}` : '',
-      secrets ? `*Fake secrets handed out:* ${secrets}` : '',
-      s.replays.length ? `*Stolen keys replayed:* ${slackSafe(s.replays.join(', '))}` : '',
-      s.techniques.size ? `*MITRE ATT&CK:* ${[...s.techniques].join(', ')}` : '',
-    ].filter(Boolean).join('\n');
-    const link = this.cfg.integrations.dashboardUrl ? `  |  <${this.cfg.integrations.dashboardUrl.replace(/[<>|]/g, '')}|Open dashboard>` : '';
+    const duration = secs < 120 ? `${secs} s` : `${Math.round(secs / 60)} min`;
+    const site = slackSafe(this.cfg.siteName, 80);
+    const kept = s.total - (s.outcomes.forwarded ?? 0);
+    const field = (label: string, value: string) => ({ type: 'mrkdwn', text: `*${label}*\n${value}` });
+
     const blocks: unknown[] = [
-      { type: 'header', text: { type: 'plain_text', text: `${ICON[s.severity]} ${who} ${status}: ${s.ip}`.slice(0, 150) } },
+      { type: 'section', text: { type: 'mrkdwn', text: `*${who} ${status} on ${site}*` } },
       { type: 'section', fields: [
-        { type: 'mrkdwn', text: `*Site*\n${slackSafe(this.cfg.siteName, 80)}` },
-        { type: 'mrkdwn', text: `*Risk score*\n${s.score}` },
-        { type: 'mrkdwn', text: `*Requests*\n${s.total} in ${secs < 120 ? `${secs}s` : `${Math.round(secs / 60)} min`}` },
-        { type: 'mrkdwn', text: `*Kept from your app*\n${s.total - (s.outcomes.forwarded ?? 0)} of ${s.total}` },
+        field('Source IP', `\`${slackSafe(s.ip, 60)}\``),
+        field('Hostname', host ? slackSafe(host, 120) : 'No reverse DNS'),
+        field('Classification', `${who}, risk score ${s.score}`),
+        field('Status', s.blocked ? `Blocked after request ${s.blockedAt ?? s.total}` : 'Detected, not blocked'),
+        field('Requests', `${s.total} over ${duration}`),
+        field('Kept from your app', `${kept} of ${s.total} requests`),
       ] },
     ];
-    if (s.selfReport) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: `*What it said about itself*\n> ${slackSafe(s.selfReport.client, 200)}${s.selfReport.task ? ` — ${slackSafe(s.selfReport.task, 400)}` : ''}` } });
-    blocks.push({ type: 'section', text: { type: 'mrkdwn', text: `*What it touched*${more > 0 ? ` (first ${lines.length} of ${s.total})` : ''}\n\`\`\`${lines.join('\n')}\`\`\`` } });
-    if (took) blocks.push({ type: 'section', text: { type: 'mrkdwn', text: took } });
-    blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `First seen ${new Date(s.first).toISOString().replace('T', ' ').slice(0, 19)} UTC  |  ${s.actors.size === 1 ? 'visitor' : 'visitors'} ${[...s.actors].map(a => a.slice(0, 8)).join(', ')}${link}` }] });
-    return { text: `EasyPot: ${who} ${status} at ${s.ip} after ${s.total} requests`, blocks };
+    const r = s.selfReport;
+    if (r) {
+      const lines = [['Model', r.model], ['Provider', r.provider], ['Operator', r.operator], ['Task', r.task], ['Tools', r.tools]]
+        .filter(([, v]) => v).map(([k, v]) => `${k}: ${slackSafe(v, 300)}`);
+      blocks.push({ type: 'section', text: { type: 'mrkdwn', text: `*What the agent told us*\n${lines.join('\n')}` } });
+    }
+    const shown = s.touches.slice(0, 12);
+    const activity = shown.map(t => `\`${inCode(t.method, 7)} ${inCode(t.path.split('?')[0]!, 80)}\`  ${OUTCOME_LABEL[t.outcome]}${t.note ? `: ${slackSafe(t.note, 80)}` : ''}`);
+    if (s.total > shown.length) activity.push(`_and ${s.total - shown.length} more requests_`);
+    blocks.push({ type: 'section', text: { type: 'mrkdwn', text: `*Activity*\n${activity.join('\n')}` } });
+    const outcomeFields = [
+      s.decoys.size ? field('Decoys taken', slackSafe([...s.decoys].join(', '), 300)) : null,
+      secrets ? field('Fake secrets issued', String(secrets)) : null,
+      s.replays.length ? field('Stolen keys replayed', slackSafe(s.replays.join(', '))) : null,
+      s.fedBytes >= 1024 ? field('Fake content served', `${Math.round(s.fedBytes / 1024)} KB, about ${Math.round(s.fedBytes / 4).toLocaleString('en-US')} tokens`) : null,
+    ].filter(Boolean);
+    if (outcomeFields.length) blocks.push({ type: 'section', fields: outcomeFields });
+    const link = this.cfg.integrations.dashboardUrl ? `  |  <${this.cfg.integrations.dashboardUrl.replace(/[<>|]/g, '')}|Open in EasyPot>` : '';
+    const mitre = s.techniques.size ? `MITRE ATT&CK ${[...s.techniques].join(', ')}  |  ` : '';
+    blocks.push({ type: 'context', elements: [{ type: 'mrkdwn', text: `${mitre}Visitor ${[...s.actors].map(a => a.slice(0, 8)).join(', ')}  |  First seen ${new Date(s.first).toISOString().replace('T', ' ').slice(0, 19)} UTC${link}` }] });
+    return {
+      text: `${who} ${status} on ${this.cfg.siteName}: ${s.ip} after ${s.total} requests`,
+      attachments: [{ color: COLOR[s.severity], blocks }],
+    };
   }
+}
+
+/** Reverse DNS for the report, given at most 1.5 s. */
+async function hostnameFor(ip: string): Promise<string | null> {
+  try {
+    const names = await Promise.race([reverse(ip), new Promise<string[]>((_, no) => setTimeout(() => no(new Error('timeout')), 1500).unref())]);
+    return names[0] ?? null;
+  } catch { return null; }
 }
 
 function noteFor(e: EasyPotEvent): string {
@@ -171,7 +207,7 @@ function noteFor(e: EasyPotEvent): string {
     case 'attack_payload': return String(d.category ?? 'attack payload').replace(/_/g, ' ');
     case 'decoy_login_attempt': return `login as "${d.username}"`;
     case 'cve_exploit_attempt': return String(d.decoyName ?? 'CVE exploit');
-    case 'scanner_tool': return String(d.tool ?? 'scanner');
+    case 'scanner_tool': return `flagged as ${String(d.tool ?? 'scanner')} client`;
     case 'id_enumeration': return 'ID enumeration';
     case 'path_probing': return '404 burst';
     case 'tripwire_link_followed': return 'hidden link';
