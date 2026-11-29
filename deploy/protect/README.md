@@ -2,6 +2,8 @@
 
 Puts EasyPot in front of your site with automatic HTTPS. No config file needed for the built-in decoys: everything is in `.env`.
 
+This page is the quick reference. For a full narrated walkthrough — picking a server, installing Docker, troubleshooting — see [**docs/SELF_HOSTING.md**](../../docs/SELF_HOSTING.md).
+
 ```
  internet → Caddy (HTTPS, :443) → EasyPot (:8080) → your app (UPSTREAM)
                                        └─ decoy paths served here, never reaching your app

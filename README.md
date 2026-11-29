@@ -36,7 +36,7 @@ docker run -d -p 8080:8080 -p 127.0.0.1:8081:8081 \
   easypot
 ```
 
-**Fastest full deploy:** [`deploy/protect`](deploy/protect/README.md) runs Caddy (automatic HTTPS) in front of EasyPot — point DNS at a server, set your app's address in `.env`, `docker compose up -d`.
+**Fastest full deploy:** [`deploy/protect`](deploy/protect/README.md) runs Caddy (automatic HTTPS) in front of EasyPot — point DNS at a server, set your app's address in `.env`, `docker compose up -d`. For the full walkthrough, from an empty server to verifying it's live, see [**docs/SELF_HOSTING.md**](docs/SELF_HOSTING.md).
 
 ## Deploying in front of a site
 
