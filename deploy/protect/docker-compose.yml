@@ -1,13 +1,12 @@
-# EasyPot in front of your site, with automatic HTTPS.
+# EasyPot on its own server, in front of your app, with automatic HTTPS.
 #
 #   1. Point DNS (A/AAAA) for every hostname in DOMAINS at this server.
-#   2. cp .env.example .env, fill it in.
+#   2. cp .env.example .env and fill it in.
 #   3. docker compose up -d
 #
-# Caddy gets a certificate for each hostname as soon as its DNS resolves here, and EasyPot starts
-# serving its decoys on the first request.
-#   https://$DOMAINS         your site, through EasyPot
-#   127.0.0.1:8081           health check, from the server itself only
+# Only Caddy is published to the internet (ports 80 and 443). EasyPot listens on the private
+# Compose network, so nothing reaches it without going through Caddy. Your app still needs its
+# own firewall rule: see docs/SELF_HOSTING.md, "Lock down your app".
 services:
   caddy:
     image: caddy:2.8
@@ -31,22 +30,15 @@ services:
     image: easypot:latest
     restart: unless-stopped
     environment:
-      NODE_ENV: production
       EASYPOT_UPSTREAM: ${UPSTREAM:?set UPSTREAM in .env}
-      # Caddy is the one proxy in front; it replaces any X-Forwarded-For the client sends.
-      EASYPOT_TRUST_PROXY: "1"
-      EASYPOT_HEALTH_HOST: "0.0.0.0"
-      EASYPOT_LOG_PATH: /var/lib/easypot/easypot-hits.jsonl
-    # Lets UPSTREAM=http://host.docker.internal:3000 reach an app running on this same server.
+      # How many proxies sit in front of EasyPot: 1 (Caddy alone) unless a CDN like Cloudflare is in front of Caddy.
+      EASYPOT_TRUST_PROXY: ${TRUST_PROXY:-1}
+    # Only needed when your app runs on this same server outside Docker (UPSTREAM=http://host.docker.internal:PORT).
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    ports:
-      - "127.0.0.1:8081:8081"
     volumes:
       - easypot-data:/var/lib/easypot
-      # To add your own decoy endpoints: write easypot.config.json next to this file (see
-      # ../../easypot.config.example.json), uncomment the line below, and set
-      # EASYPOT_CONFIG: /etc/easypot/easypot.config.json above.
+      # Your own decoys: write easypot.config.json next to this file and uncomment the next line.
       # - ./easypot.config.json:/etc/easypot/easypot.config.json:ro
 
 volumes:

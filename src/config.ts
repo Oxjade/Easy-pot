@@ -11,10 +11,16 @@ export interface Config {
   trustProxy: boolean | number;
   /** Where every decoy hit is appended as a JSON line. Empty disables logging. */
   logPath: string;
+  /** When the hit log passes this size it is moved to <logPath>.1 (replacing any older one) and a new file is started. 0 disables rotation. */
+  logMaxBytes: number;
   /** Ship with half a dozen common decoys (.env, .git/config, an admin login, a database backup) already defined. */
   useBuiltinDecoys: boolean;
   /** Your own decoy endpoints, on top of (or instead of) the built-in ones. */
   decoys: DecoyDef[];
+  /** Paths that must always reach your app, never a decoy, e.g. a real "/admin". */
+  exclude: string[];
+  /** At startup, switch off any built-in decoy whose path is a real page on your app. */
+  checkRealPages: boolean;
   /** A plain health endpoint for load balancers and Docker, with no other data. Set host/port to disable. */
   health: { host: string; port: number };
 }
@@ -23,12 +29,15 @@ export class ConfigError extends Error {}
 
 const defaults: Config = {
   listen: { host: '0.0.0.0', port: 8080 },
-  upstream: 'http://127.0.0.1:3000',
+  upstream: '',
   preserveHost: false,
   trustProxy: false,
   logPath: './easypot-hits.jsonl',
+  logMaxBytes: 50 * 1024 * 1024,
   useBuiltinDecoys: true,
   decoys: [],
+  exclude: [],
+  checkRealPages: true,
   health: { host: '127.0.0.1', port: 8081 },
 };
 
@@ -58,14 +67,19 @@ export function loadConfig(path = process.env.EASYPOT_CONFIG ?? './easypot.confi
   if (env.EASYPOT_HOST) cfg.listen.host = env.EASYPOT_HOST;
   if (env.EASYPOT_TRUST_PROXY) cfg.trustProxy = /^\d+$/.test(env.EASYPOT_TRUST_PROXY) ? Number(env.EASYPOT_TRUST_PROXY) : env.EASYPOT_TRUST_PROXY === 'true';
   if (env.EASYPOT_LOG_PATH) cfg.logPath = env.EASYPOT_LOG_PATH;
+  if (env.EASYPOT_LOG_MAX_MB) cfg.logMaxBytes = Number(env.EASYPOT_LOG_MAX_MB) * 1024 * 1024;
   if (env.EASYPOT_HEALTH_PORT) cfg.health.port = Number(env.EASYPOT_HEALTH_PORT);
   if (env.EASYPOT_HEALTH_HOST) cfg.health.host = env.EASYPOT_HEALTH_HOST;
+  if (env.EASYPOT_EXCLUDE) cfg.exclude = env.EASYPOT_EXCLUDE.split(',').map(s => s.trim()).filter(Boolean);
 
   for (const d of cfg.decoys) {
     if (!d.id || !Array.isArray(d.paths) || !d.paths.length || typeof d.body !== 'string') {
       throw new ConfigError(`every entry in "decoys" needs an "id", a non-empty "paths" array and a "body" string: ${JSON.stringify(d)}`);
     }
   }
-  try { new URL(cfg.upstream); } catch { throw new ConfigError(`upstream "${cfg.upstream}" is not a URL, e.g. http://127.0.0.1:3000`); }
+  if (!cfg.upstream) throw new ConfigError('no upstream set: point EasyPot at your app with EASYPOT_UPSTREAM (or "upstream" in the config file), e.g. http://app:3000');
+  let u: URL;
+  try { u = new URL(cfg.upstream); } catch { throw new ConfigError(`upstream "${cfg.upstream}" is not a URL, e.g. http://app:3000`); }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new ConfigError(`upstream must start with http:// or https://, got "${cfg.upstream}"`);
   return cfg;
 }

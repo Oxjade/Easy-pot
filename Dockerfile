@@ -10,6 +10,7 @@ WORKDIR /app
 ENV NODE_ENV=production \
     EASYPOT_CONFIG=/etc/easypot/easypot.config.json \
     EASYPOT_HOST=0.0.0.0 \
+    EASYPOT_LOG_PATH=/var/lib/easypot/easypot-hits.jsonl \
     EASYPOT_HEALTH_HOST=0.0.0.0
 COPY --from=build /app/dist ./dist
 COPY package.json ./

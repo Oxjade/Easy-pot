@@ -1,56 +1,37 @@
-# Point DNS at EasyPot
+# deploy/protect
 
-Puts EasyPot in front of your site with automatic HTTPS. No config file needed for the built-in decoys: everything is in `.env`.
-
-This page is the quick reference. For a full narrated walkthrough — picking a server, installing Docker, troubleshooting — see [**docs/SELF_HOSTING.md**](../../docs/SELF_HOSTING.md).
+A ready-made Docker Compose setup: Caddy (automatic HTTPS) in front of EasyPot, in front of your app.
 
 ```
- internet → Caddy (HTTPS, :443) → EasyPot (:8080) → your app (UPSTREAM)
-                                       └─ decoy paths served here, never reaching your app
+ internet → Caddy (:443, HTTPS) → EasyPot → your app (UPSTREAM)
+                                     └─ decoy paths answered here, never forwarded
 ```
 
-## Steps
+The full walkthrough, including firewalling your app and troubleshooting, is in [**docs/SELF_HOSTING.md**](../../docs/SELF_HOSTING.md). This page is the short reference.
 
-1. A Linux server with Docker. Open ports 80 and 443.
-2. DNS: an A/AAAA record for every hostname in `DOMAINS`, pointing at the server.
-3. Configure:
-   ```bash
-   cp .env.example .env
-   # DOMAINS and UPSTREAM
-   ```
-4. Start:
-   ```bash
-   docker compose up -d
-   docker compose logs -f easypot   # "protecting …", "N decoy(s) active"
-   ```
+## Run it
 
-Caddy requests a certificate for each hostname the moment its DNS resolves here, and EasyPot starts serving its built-in decoys (`.env`, `.git/config`, an admin login, a database backup, AWS credentials) immediately — nothing else to set up.
-
-## Settings
+```bash
+cp .env.example .env     # set DOMAINS and UPSTREAM
+docker compose up -d
+docker compose ps        # easypot should show "healthy"
+```
 
 | `.env` | What it does |
 |---|---|
-| `DOMAINS` | Every hostname this server answers for, comma separated. |
-| `UPSTREAM` | Your real app. On this server: `http://host.docker.internal:3000`. Elsewhere: its private address. |
+| `DOMAINS` | Every hostname this server answers for, comma separated. Each gets an HTTPS certificate as soon as its DNS points here. |
+| `UPSTREAM` | Your real app's private address, e.g. `http://10.0.1.20:3000`. If the app runs on this same server outside Docker, `http://host.docker.internal:3000`. |
 
-## Your own decoy endpoints
+## Your own decoys
 
-To add paths beyond the built-in set, write `easypot.config.json` next to this file (see [`../../easypot.config.example.json`](../../easypot.config.example.json)), then uncomment its volume mount and set `EASYPOT_CONFIG` in `docker-compose.yml`.
+Write `easypot.config.json` next to `docker-compose.yml` (see [`easypot.config.example.json`](../../easypot.config.example.json)), uncomment its line under `volumes:` and run `docker compose up -d` again.
 
-## Lock down the origin
-
-If your app is reachable directly, visitors can go around EasyPot. Firewall the app so it only accepts traffic from this server (or run it on this server bound to localhost/the Docker gateway).
-
-## Seeing what got touched
-
-Every decoy hit is appended as a JSON line (`ts`, `ip`, `method`, `path`, `decoy`, `user_agent`) to the file at `EASYPOT_LOG_PATH`, inside the `easypot-data` volume by default:
+## The hit log
 
 ```bash
-docker compose exec easypot cat /var/lib/easypot/easypot-hits.jsonl
+docker compose exec easypot tail -f /var/lib/easypot/easypot-hits.jsonl
 ```
 
-Want risk scoring, blocking, a dashboard, Slack and SIEM alerts, honeytokens, CVE bait or a hosted token trap? That's [EasyPot Pro](../../README.md#easypot-pro).
+One JSON line per decoy hit. It rotates to `easypot-hits.jsonl.1` at 50 MB (`EASYPOT_LOG_MAX_MB` to change).
 
-## Tested
-
-Brought up end to end with `DOMAINS=acme.localhost` (Caddy's local certificates standing in for Let's Encrypt): the real domain forwarded to the app; `.env`, `.git/config` and `/admin` were served as decoys and never reached it; every hit was logged.
+Want scoring, blocking, a dashboard, Slack and SIEM alerts or honeytokens? That's [EasyPot Pro](../../README.md#easypot-pro).

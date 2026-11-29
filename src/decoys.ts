@@ -49,17 +49,26 @@ export class DecoyRouter {
   private prefixed: { prefix: string; decoy: DecoyDef }[] = [];
   readonly all: DecoyDef[];
 
-  constructor(decoys: DecoyDef[]) {
+  /** @param exclude paths that must always reach your app, never a decoy (case-insensitive, exact). */
+  constructor(decoys: DecoyDef[], exclude: string[] = []) {
     this.all = decoys;
+    const skip = new Set(exclude.map(p => p.toLowerCase()));
     for (const d of decoys) {
       for (const raw of d.paths) {
         const p = raw.toLowerCase();
+        if (skip.has(p)) continue;
         if (p.endsWith('*')) this.prefixed.push({ prefix: p.slice(0, -1), decoy: d });
         else this.exact.set(p, d);
       }
     }
     // Longest prefix first, so a more specific decoy wins over a broader one.
     this.prefixed.sort((a, b) => b.prefix.length - a.prefix.length);
+  }
+
+  /** Stop serving a decoy on this exact path, e.g. because it turned out to be a real page. */
+  disablePath(path: string, owner: DecoyDef): void {
+    const p = path.toLowerCase();
+    if (this.exact.get(p) === owner) this.exact.delete(p);
   }
 
   match(ctx: ReqCtx): DecoyMatch | undefined {

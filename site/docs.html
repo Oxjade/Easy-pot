@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<!-- Generated from docs/SELF_HOSTING.md by scripts/build-docs.mjs. Edit the Markdown, then run: npm run docs -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Running EasyPot in production | EasyPot</title>
+  <meta name="description" content="Step-by-step guide to running EasyPot in front of a live site: server setup, DNS, Docker Compose, HTTPS with Caddy, locking down your app, Cloudflare, custom decoys and operations.">
+  <meta name="robots" content="index, follow">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#070707">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="EasyPot">
+  <meta property="og:title" content="Running EasyPot in production">
+  <meta property="og:description" content="From an empty server to EasyPot in front of your live site, step by step.">
+  <meta property="og:image" content="og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="preload" href="fonts/space-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .doc-wrap { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 56px; padding-top: 120px; padding-bottom: 40px; }
+    .doc-toc { position: sticky; top: 96px; align-self: start; font-size: 14px; }
+    .doc-toc p { font-family: var(--mono); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); margin-bottom: 14px; }
+    .doc-toc ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+    .doc-toc a { color: var(--ash); transition: color .2s; }
+    .doc-toc a:hover, .doc-toc a.on { color: var(--white); }
+    .doc { max-width: 760px; min-width: 0; font-size: 16px; line-height: 1.7; color: #d6d6d6; }
+    .doc h1 { font-size: clamp(38px, 5vw, 56px); font-weight: 500; letter-spacing: -.035em; line-height: 1.02; color: var(--white); margin-bottom: 20px; }
+    .doc h2 { font-size: 28px; font-weight: 500; letter-spacing: -.02em; color: var(--white); margin: 64px 0 16px; padding-top: 24px; border-top: 1px solid var(--line); scroll-margin-top: 88px; }
+    .doc h3 { font-size: 19px; color: var(--white); margin: 36px 0 12px; scroll-margin-top: 88px; }
+    .doc p { margin: 0 0 16px; }
+    .doc strong { color: var(--white); font-weight: 600; }
+    .doc a { color: var(--white); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
+    .doc a:hover { text-decoration-color: var(--white); }
+    .doc ul, .doc ol { margin: 0 0 18px; padding-left: 22px; }
+    .doc li { margin: 6px 0; }
+    .doc :not(pre) > code { font-size: .86em; padding: 2px 6px; border-radius: 6px; background: rgba(255, 255, 255, .07); color: var(--white); overflow-wrap: anywhere; }
+    .doc-code[data-lang="text"] { padding-right: 20px; }
+    .doc-code { position: relative; margin: 14px 0 22px; padding: 18px 84px 18px 20px; background: #0b0b0b; border: 1px solid var(--line); border-radius: 12px; overflow-x: auto; }
+    .doc-code code { font-size: 13px; line-height: 1.7; color: #d6d6d6; white-space: pre; tab-size: 4; }
+    .doc-copy { position: absolute; top: 10px; right: 10px; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-2); background: #141414; color: var(--ash); font: 500 12px var(--sans); cursor: pointer; }
+    .doc-copy:hover { color: var(--white); }
+    .doc-table { overflow-x: auto; margin: 14px 0 22px; border: 1px solid var(--line); border-radius: 12px; }
+    .doc table { width: 100%; border-collapse: collapse; font-size: 14.5px; }
+    .doc th, .doc td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    .doc th { color: var(--white); font-weight: 500; background: rgba(255, 255, 255, .03); }
+    .doc tr:last-child td { border-bottom: 0; }
+    .doc-intro { color: var(--ash); font-size: 18px; }
+    @media (max-width: 900px) {
+      .doc-wrap { grid-template-columns: minmax(0, 1fr); gap: 0; padding-top: 100px; }
+      .doc-toc { display: none; }
+      .doc-code { padding-right: 20px; padding-top: 46px; }
+      .doc-code[data-lang="text"] { padding-top: 18px; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#guide">Skip to content</a>
+  <header class="nav scrolled" id="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="./" aria-label="EasyPot home"><span class="chip-mini"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6 20.1 7.3v9.4L12 21.4 3.9 16.7V7.3z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path d="M12 8.3 15.2 10.15v3.7L12 15.7 8.8 13.85v-3.7z" fill="currentColor"/></svg></span><span>EasyPot</span></a>
+      <nav class="nav-links" aria-label="Sections">
+        <a href="./#how">How it works</a>
+        <a href="docs.html" aria-current="page">Docs</a>
+        <a href="./#pricing">Pricing</a>
+      </nav>
+      <a class="btn btn-line btn-sm" href="https://github.com/Oxjade/Easy-pot" rel="noopener"><svg class="icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M16,2a14,14,0,0,0-4.43,27.28c.7.13,1-.3,1-.67s0-1.21,0-2.38c-3.89.84-4.71-1.88-4.71-1.88A3.71,3.71,0,0,0,6.24,22.3c-1.27-.86.1-.85.1-.85A2.94,2.94,0,0,1,8.48,22.9a3,3,0,0,0,4.08,1.16,2.93,2.93,0,0,1,.88-1.87c-3.1-.36-6.37-1.56-6.37-6.92a5.4,5.4,0,0,1,1.44-3.76,5,5,0,0,1,.14-3.7s1.17-.38,3.85,1.43a13.3,13.3,0,0,1,7,0c2.67-1.81,3.84-1.43,3.84-1.43a5,5,0,0,1,.14,3.7,5.4,5.4,0,0,1,1.44,3.76c0,5.38-3.27,6.56-6.39,6.91a3.33,3.33,0,0,1,.95,2.59c0,1.87,0,3.38,0,3.84s.25.81,1,.67A14,14,0,0,0,16,2Z"/></svg><span>GitHub</span></a>
+    </div>
+  </header>
+
+  <div class="wrap doc-wrap">
+    <aside class="doc-toc" aria-label="On this page">
+      <p>On this page</p>
+      <ol><li><a href="#before-you-start">Before you start</a></li><li><a href="#1-prepare-the-server">1. Prepare the server</a></li><li><a href="#2-point-dns-at-it">2. Point DNS at it</a></li><li><a href="#3-install-easypot">3. Install EasyPot</a></li><li><a href="#4-check-its-working">4. Check it's working</a></li><li><a href="#5-lock-down-your-app">5. Lock down your app</a></li><li><a href="#6-behind-cloudflare">6. Behind Cloudflare</a></li><li><a href="#7-add-your-own-decoys">7. Add your own decoys</a></li><li><a href="#8-day-to-day-operation">8. Day-to-day operation</a></li><li><a href="#troubleshooting">Troubleshooting</a></li></ol>
+    </aside>
+    <main class="doc" id="guide">
+      <h1>Running EasyPot in production</h1>
+      <p class="doc-intro">This guide takes you from an empty server to EasyPot running in front of your live site, with HTTPS, your app locked down, and decoy hits being logged. Replace <code>example.com</code> with your domain throughout.</p>
+      <p><strong>What you'll have at the end</strong></p>
+      <pre class="doc-code" data-lang="text"><code> internet ──HTTPS──▶ Caddy ──▶ EasyPot ──▶ your app
+                                  │
+                                  └─ /.env, /.git/config, /admin, … answered with fakes and logged</code></pre>
+      <h2 id="before-you-start">Before you start</h2>
+      <p>You need:</p>
+      <ul><li><strong>A Linux server</strong> with a public IP. 1 vCPU and 1 GB of RAM is plenty; EasyPot has no database and no runtime dependencies. Ubuntu 22.04 or 24.04 is assumed below.</li><li><strong>A domain</strong> whose DNS you can edit.</li><li><strong>Your app</strong>, already running somewhere EasyPot can reach over a private network or on the same server.</li></ul>
+      <p>Then pick the layout that matches how your app runs today:</p>
+      <div class="doc-table"><table><thead><tr><th>Your app runs…</th><th>Use</th><th>EasyPot reaches it at</th></tr></thead><tbody><tr><td><strong>A.</strong> in Docker Compose</td><td>Add EasyPot and Caddy to your existing <code>docker-compose.yml</code></td><td>its service name, e.g. <code>http://app:3000</code></td></tr><tr><td><strong>B.</strong> on another server</td><td>A separate EasyPot server, from <a href="https://github.com/Oxjade/Easy-pot/tree/main/deploy/protect" rel="noopener"><code>deploy/protect</code></a></td><td>its private IP, e.g. <code>http://10.0.1.20:3000</code></td></tr><tr><td><strong>C.</strong> on this server, outside Docker (systemd, PM2, …)</td><td><a href="https://github.com/Oxjade/Easy-pot/tree/main/deploy/protect" rel="noopener"><code>deploy/protect</code></a> on the same server</td><td><code>http://host.docker.internal:3000</code></td></tr></tbody></table></div>
+      <p>Layout A is the simplest to secure: your app never needs a public port at all.</p>
+      <h2 id="1-prepare-the-server">1. Prepare the server</h2>
+      <p><strong>Install Docker</strong> (this also installs Docker Compose and starts Docker on every boot):</p>
+      <pre class="doc-code" data-lang="bash"><code>curl -fsSL https://get.docker.com | sh
+sudo usermod -aG docker $USER</code></pre>
+      <p>Log out and back in for the group change to apply, then check:</p>
+      <pre class="doc-code" data-lang="bash"><code>docker run --rm hello-world</code></pre>
+      <p><strong>Open only what's needed.</strong> In your cloud provider's firewall (often called a *security group* or *cloud firewall*), allow inbound:</p>
+      <div class="doc-table"><table><thead><tr><th>Port</th><th>Why</th></tr></thead><tbody><tr><td>22/tcp</td><td>SSH, ideally only from your own IP</td></tr><tr><td>80/tcp</td><td>HTTPS certificate issuance and redirects to HTTPS</td></tr><tr><td>443/tcp</td><td>your site</td></tr><tr><td>443/udp</td><td>HTTP/3 (optional)</td></tr></tbody></table></div>
+      <p>Everything else stays closed, including your app's port.</p>
+      <h2 id="2-point-dns-at-it">2. Point DNS at it</h2>
+      <p>At your DNS provider, create an <strong>A record</strong> (and an <strong>AAAA</strong> record if the server has IPv6) for each hostname, pointing at the server's public IP:</p>
+      <pre class="doc-code"><code>example.com.       A    203.0.113.50
+www.example.com.   A    203.0.113.50</code></pre>
+      <p>Before step 3, confirm it resolves to your server:</p>
+      <pre class="doc-code" data-lang="bash"><code>dig +short example.com</code></pre>
+      <p>HTTPS certificates can only be issued once this returns your server's IP. Changes usually take a few minutes, occasionally longer.</p>
+      <h2 id="3-install-easypot">3. Install EasyPot</h2>
+      <h3 id="layout-a-your-app-runs-in-docker-compose">Layout A: your app runs in Docker Compose</h3>
+      <p>In the directory with your app's <code>docker-compose.yml</code>:</p>
+      <pre class="doc-code" data-lang="bash"><code>git clone https://github.com/Oxjade/Easy-pot.git easypot</code></pre>
+      <p>Add two services and three volumes to your <code>docker-compose.yml</code>, and <strong>remove any <code>ports:</code> from your app's service</strong> so it can only be reached through EasyPot:</p>
+      <pre class="doc-code" data-lang="yaml"><code>services:
+  app:
+    # Your existing service, unchanged except: no &quot;ports:&quot;
+    image: your-app:latest
+
+  easypot:
+    build: ./easypot
+    restart: unless-stopped
+    environment:
+      # Your app's service name and the port it listens on
+      EASYPOT_UPSTREAM: http://app:3000
+      EASYPOT_TRUST_PROXY: &quot;1&quot;
+    volumes:
+      - easypot-data:/var/lib/easypot
+    depends_on: [app]
+
+  caddy:
+    image: caddy:2.8
+    restart: unless-stopped
+    ports:
+      - &quot;80:80&quot;
+      - &quot;443:443&quot;
+      - &quot;443:443/udp&quot;
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      easypot:
+        condition: service_healthy
+
+volumes:
+  easypot-data:
+  caddy-data:
+  caddy-config:</code></pre>
+      <p>Create a <code>Caddyfile</code> next to it:</p>
+      <pre class="doc-code"><code>example.com, www.example.com {
+	reverse_proxy easypot:8080
+}</code></pre>
+      <p>Start everything:</p>
+      <pre class="doc-code" data-lang="bash"><code>docker compose up -d --build</code></pre>
+      <h3 id="layouts-b-and-c-easypot-on-its-own">Layouts B and C: EasyPot on its own</h3>
+      <p>On the server that will face the internet:</p>
+      <pre class="doc-code" data-lang="bash"><code>git clone https://github.com/Oxjade/Easy-pot.git
+cd Easy-pot/deploy/protect
+cp .env.example .env</code></pre>
+      <p>Edit <code>.env</code>:</p>
+      <pre class="doc-code" data-lang="bash"><code>DOMAINS=example.com, www.example.com
+
+# Layout B: your app's private IP and port
+UPSTREAM=http://10.0.1.20:3000
+# Layout C: your app on this same server, outside Docker
+# UPSTREAM=http://host.docker.internal:3000</code></pre>
+      <p>In layout C, your app must listen on all interfaces (<code>0.0.0.0</code>), not only on the loopback address, or the EasyPot container can't reach it. Step 5 makes sure that doesn't expose it to the internet.</p>
+      <p>Start it:</p>
+      <pre class="doc-code" data-lang="bash"><code>docker compose up -d</code></pre>
+      <h2 id="4-check-its-working">4. Check it's working</h2>
+      <p>On the server:</p>
+      <pre class="doc-code" data-lang="bash"><code>docker compose ps</code></pre>
+      <p><code>easypot</code> should show <strong>(healthy)</strong> and <code>caddy</code> <strong>Up</strong>. Then look at EasyPot's startup lines:</p>
+      <pre class="doc-code" data-lang="bash"><code>docker compose logs easypot</code></pre>
+      <pre class="doc-code" data-lang="text"><code>[easypot] listening on port 8080, forwarding to http://app:3000
+[easypot] 6 decoy(s) active, logging hits to /var/lib/easypot/easypot-hits.jsonl
+[easypot] health check on port 8081</code></pre>
+      <p>If your site has real pages at any of the built-in decoy paths (WordPress has a real <code>/wp-login.php</code>, for example), EasyPot finds them at startup and leaves them alone. You'll see a line listing them.</p>
+      <p>Now, <strong>from your own computer</strong> (not the server):</p>
+      <pre class="doc-code" data-lang="bash"><code># Your real site, through EasyPot
+curl -I https://example.com/
+
+# A decoy: fake credentials, not your real config
+curl https://example.com/.env</code></pre>
+      <p>Back on the server, the decoy hit is in the log with your computer's IP:</p>
+      <pre class="doc-code" data-lang="bash"><code>docker compose exec easypot cat /var/lib/easypot/easypot-hits.jsonl</code></pre>
+      <pre class="doc-code" data-lang="json"><code>{&quot;ts&quot;:&quot;2026-11-29T09:14:02.511Z&quot;,&quot;ip&quot;:&quot;198.51.100.24&quot;,&quot;method&quot;:&quot;GET&quot;,&quot;path&quot;:&quot;/.env&quot;,&quot;decoy&quot;:&quot;env-file&quot;,&quot;user_agent&quot;:&quot;curl/8.5.0&quot;}</code></pre>
+      <p>Only decoy hits are logged. Requests to your real pages pass straight through and aren't recorded by EasyPot.</p>
+      <h2 id="5-lock-down-your-app">5. Lock down your app</h2>
+      <p>Decoys only work on traffic that goes through EasyPot. If your app can be reached directly, attackers can skip EasyPot entirely. Do this step even if everything above works.</p>
+      <p><strong>Layout A.</strong> Your app has no <code>ports:</code> entry, so nothing outside Docker can reach it. Nothing else to do.</p>
+      <p><strong>Layout B.</strong> Only the EasyPot server may connect to your app's port. Best done in your cloud firewall: allow your app's port only from the EasyPot server's private IP. If you use <code>ufw</code> on the app server instead:</p>
+      <pre class="doc-code" data-lang="bash"><code># Allow SSH first, or enabling ufw will lock you out
+sudo ufw allow OpenSSH
+# 10.0.1.10 is the EasyPot server's private IP
+sudo ufw allow from 10.0.1.10 to any port 3000 proto tcp
+sudo ufw deny 3000/tcp
+sudo ufw enable</code></pre>
+      <p>If your app runs in Docker on that server, publish its port on the private interface only (<code>ports: [&quot;10.0.1.20:3000:3000&quot;]</code>): ports Docker publishes are not covered by <code>ufw</code>.</p>
+      <p><strong>Layout C.</strong> Keep your app's port closed in your cloud firewall (step 1 already did this). If you rely on <code>ufw</code> instead, allow Docker's private network range before denying the port, so EasyPot can still reach your app:</p>
+      <pre class="doc-code" data-lang="bash"><code>sudo ufw allow OpenSSH
+sudo ufw allow from 172.16.0.0/12 to any port 3000 proto tcp
+sudo ufw deny 3000/tcp
+sudo ufw enable</code></pre>
+      <p><strong>Check it</strong>, from your own computer. This should time out or be refused:</p>
+      <pre class="doc-code" data-lang="bash"><code>curl --max-time 5 http://203.0.113.50:3000/</code></pre>
+      <h2 id="6-behind-cloudflare">6. Behind Cloudflare</h2>
+      <p>Skip this unless Cloudflare proxies your domain (orange cloud). With Cloudflare in front, two things change.</p>
+      <p><strong>Real visitor IPs.</strong> Without this, every hit is logged with a Cloudflare address. Tell Caddy to trust Cloudflare and EasyPot to look one hop further:</p>
+      <ol><li>Add a global block at the top of your <code>Caddyfile</code>, listing every range from <a href="https://www.cloudflare.com/ips/" rel="noopener">cloudflare.com/ips</a>:<pre class="doc-code"><code>{
+	servers {
+		trusted_proxies static 173.245.48.0/20 103.21.244.0/22 …every Cloudflare IPv4 and IPv6 range…
+	}
+}</code></pre></li><li>Set <code>EASYPOT_TRUST_PROXY</code> to <code>&quot;2&quot;</code> (layout A), or <code>TRUST_PROXY=2</code> in <code>.env</code> (layouts B and C).</li><li><code>docker compose up -d</code> to apply.</li></ol>
+      <p><strong>Certificates.</strong> Use a Cloudflare Origin Certificate rather than having Caddy request one. In Cloudflare, go to <strong>SSL/TLS → Origin Server → Create Certificate</strong> and save the certificate and key on the server as <code>certs/origin.pem</code> and <code>certs/origin-key.pem</code>. Then:</p>
+      <ul><li>mount them into Caddy: add <code>- ./certs:/certs:ro</code> under the <code>caddy</code> service's <code>volumes:</code></li><li>point your site block at them:<pre class="doc-code"><code>example.com, www.example.com {
+	tls /certs/origin.pem /certs/origin-key.pem
+	reverse_proxy easypot:8080
+}</code></pre></li><li>set <strong>SSL/TLS → Overview</strong> to <strong>Full (strict)</strong>.</li></ul>
+      <p>Finally, in your cloud firewall, allow port 443 only from Cloudflare's ranges, so nobody who finds your server's IP can go around Cloudflare. Port 80 isn't needed with an Origin Certificate.</p>
+      <h2 id="7-add-your-own-decoys">7. Add your own decoys</h2>
+      <p>Six decoys are built in: <code>.env</code> files, <code>.git/config</code> and <code>.git/HEAD</code>, <code>.aws/credentials</code>, database dumps, and admin logins. To add your own, create <code>easypot.config.json</code>:</p>
+      <pre class="doc-code" data-lang="json"><code>{
+  &quot;decoys&quot;: [
+    { &quot;id&quot;: &quot;site-backup&quot;, &quot;paths&quot;: [&quot;/site-backup.zip&quot;], &quot;contentType&quot;: &quot;application/zip&quot;, &quot;body&quot;: &quot;PK&quot; },
+    { &quot;id&quot;: &quot;internal-api&quot;, &quot;paths&quot;: [&quot;/api/internal/*&quot;], &quot;status&quot;: 401, &quot;contentType&quot;: &quot;application/json&quot;, &quot;body&quot;: &quot;{\&quot;error\&quot;:\&quot;unauthorized\&quot;}&quot; }
+  ],
+  &quot;exclude&quot;: [&quot;/admin&quot;]
+}</code></pre>
+      <ul><li><code>paths</code> are exact matches, or end in <code>*</code> to cover everything underneath.</li><li><code>status</code> defaults to <code>200</code> and <code>contentType</code> to <code>text/plain</code>; <code>headers</code> adds extra response headers.</li><li><code>exclude</code> lists paths that must always reach your app. Use it for real pages the startup check can't spot, such as client-side routes in a single-page app, which return the same page for every URL.</li><li><code>&quot;useBuiltinDecoys&quot;: false</code> turns the built-in decoys off.</li></ul>
+      <p>Mount the file into the container:</p>
+      <ul><li><strong>Layout A:</strong> add <code>- ./easypot.config.json:/etc/easypot/easypot.config.json:ro</code> under the <code>easypot</code> service's <code>volumes:</code>.</li><li><strong>Layouts B and C:</strong> put the file in <code>deploy/protect/</code> and uncomment the matching line in its <code>docker-compose.yml</code>.</li></ul>
+      <p>Then <code>docker compose up -d</code>. EasyPot refuses to start if the file has a mistake, and says which entry is wrong.</p>
+      <h2 id="8-day-to-day-operation">8. Day-to-day operation</h2>
+      <p><strong>Watch decoy hits live:</strong></p>
+      <pre class="doc-code" data-lang="bash"><code>docker compose exec easypot tail -f /var/lib/easypot/easypot-hits.jsonl</code></pre>
+      <p>Each line is one JSON object (<code>ts</code>, <code>ip</code>, <code>method</code>, <code>path</code>, <code>decoy</code>, <code>user_agent</code>), so any log shipper (Vector, Fluent Bit, Promtail, the Datadog agent…) can forward it to the tool you already use. The log rotates to <code>easypot-hits.jsonl.1</code> when it reaches 50 MB; set <code>EASYPOT_LOG_MAX_MB</code> to change that.</p>
+      <p><strong>Update EasyPot:</strong></p>
+      <p>Layout A, in your app's directory:</p>
+      <pre class="doc-code" data-lang="bash"><code>git -C easypot pull
+docker compose up -d --build</code></pre>
+      <p>Layouts B and C, in <code>Easy-pot/deploy/protect</code>:</p>
+      <pre class="doc-code" data-lang="bash"><code>git pull
+docker compose up -d --build</code></pre>
+      <p>Your <code>.env</code>, <code>Caddyfile</code> and <code>easypot.config.json</code> are never touched by an update.</p>
+      <p><strong>Restarts and reboots</strong> are handled for you: every service has <code>restart: unless-stopped</code>, and Docker starts on boot.</p>
+      <p><strong>Backups:</strong> there's nothing critical to back up. The hit log is in the <code>easypot-data</code> volume; certificates are in <code>caddy-data</code> and are re-issued automatically if lost.</p>
+      <p><strong>Remove EasyPot:</strong></p>
+      <pre class="doc-code" data-lang="bash"><code># Stop, keeping the hit log and certificates
+docker compose down
+
+# Stop and delete them too
+docker compose down -v</code></pre>
+      <p>In layout A, also remove the <code>easypot</code> and <code>caddy</code> services and give your app back its <code>ports:</code> (or put your previous reverse proxy back).</p>
+      <h2 id="troubleshooting">Troubleshooting</h2>
+      <p><strong><code>easypot</code> keeps restarting.</strong> Run <code>docker compose logs easypot</code>. EasyPot refuses to start on a configuration mistake and says what's wrong: no upstream set, an upstream that isn't an <code>http://</code> or <code>https://</code> URL, or a malformed decoy in <code>easypot.config.json</code>.</p>
+      <p><strong>Your site returns &quot;Bad gateway&quot;.</strong> EasyPot is running but can't reach your app. Test from inside the container, using your <code>UPSTREAM</code> value:</p>
+      <pre class="doc-code" data-lang="bash"><code>docker compose exec easypot wget -qO- -T 5 http://app:3000/</code></pre>
+      <p>If that fails: check the service name or IP and the port; in layout C, make sure the app listens on <code>0.0.0.0</code>; in layout B, make sure the app server's firewall allows the EasyPot server.</p>
+      <p><strong>No HTTPS, or a certificate error.</strong> Run <code>docker compose logs caddy</code>. Almost always, either DNS doesn't point at this server yet (<code>dig +short example.com</code>), or ports 80 and 443 are closed in your cloud firewall.</p>
+      <p><strong>Every hit has the same IP.</strong></p>
+      <ul><li>If you're testing from the server itself, you'll see a Docker network address. Test from another machine.</li><li>If Cloudflare or another CDN is in front, follow <a href="#6-behind-cloudflare">step 6</a>.</li></ul>
+      <p><strong>A real page on your site now shows a fake login or file.</strong> Add its path to <code>exclude</code> (see <a href="#7-add-your-own-decoys">step 7</a>) and run <code>docker compose up -d</code>. EasyPot already skips real pages it can detect at startup. If your app wasn't reachable during startup, the startup log says the check was skipped; restarting EasyPot once the app is up runs it again.</p>
+    </main>
+  </div>
+
+  <footer class="foot">
+    <div class="wrap">
+      <div class="foot-base"><span class="brand"><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.6 20.1 7.3v9.4L12 21.4 3.9 16.7V7.3z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path d="M12 8.3 15.2 10.15v3.7L12 15.7 8.8 13.85v-3.7z" fill="currentColor"/></svg><span>EasyPot</span></span><span><a href="https://github.com/Oxjade/Easy-pot/blob/main/docs/SELF_HOSTING.md" rel="noopener">Edit this guide on GitHub</a></span></div>
+    </div>
+  </footer>
+
+  <script>
+    // Copy buttons on code blocks, and highlight the section you're reading in the sidebar.
+    document.querySelectorAll('.doc-code:not([data-lang="text"])').forEach(function (pre) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'doc-copy'; b.textContent = 'Copy';
+      b.addEventListener('click', function () {
+        var text = pre.querySelector('code').textContent;
+        (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(
+          function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1500); },
+          function () { b.textContent = 'Select and copy'; });
+      });
+      pre.appendChild(b);
+    });
+    var links = Array.prototype.slice.call(document.querySelectorAll('.doc-toc a'));
+    if ('IntersectionObserver' in window && links.length) {
+      var io = new IntersectionObserver(function (entries) {
+        entries.forEach(function (e) {
+          if (!e.isIntersecting) return;
+          links.forEach(function (a) { a.classList.toggle('on', a.getAttribute('href') === '#' + e.target.id); });
+        });
+      }, { rootMargin: '-90px 0px -70% 0px' });
+      document.querySelectorAll('.doc h2[id]').forEach(function (h) { io.observe(h); });
+    }
+  </script>
+</body>
+</html>

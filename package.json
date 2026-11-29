@@ -5,12 +5,15 @@
   "license": "UNLICENSED",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.13" },
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node --disable-warning=ExperimentalWarning dist/index.js",
     "dev": "tsc -p tsconfig.json && node --disable-warning=ExperimentalWarning dist/index.js",
-    "test": "tsc -p tsconfig.json && node --disable-warning=ExperimentalWarning test/basic.mjs"
+    "test": "tsc -p tsconfig.json && node --disable-warning=ExperimentalWarning test/basic.mjs && node scripts/build-docs.mjs --check",
+    "docs": "node scripts/build-docs.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

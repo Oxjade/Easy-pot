@@ -12,38 +12,36 @@ Point EasyPot at your site. Requests to a handful of classic attacker paths — 
 
 This is the free, open-source, self-hosted tool. It does one job: create and serve fake endpoints. It does not score visitors, block anyone, read the hit log back to you, or send alerts anywhere — see [EasyPot Pro](#easypot-pro) below if you want that.
 
-## Quick start
+## Run it in production
+
+On a server with Docker, with your domain's DNS pointing at it:
 
 ```bash
-npm install
-npm run build
-cp easypot.config.example.json easypot.config.json   # set upstream
-npm start
+git clone https://github.com/Oxjade/Easy-pot.git
+cd Easy-pot/deploy/protect
+cp .env.example .env     # set DOMAINS (your domain) and UPSTREAM (your app's private address)
+docker compose up -d
 ```
 
-- Public traffic goes to **:8080** and is proxied to `upstream`.
-- A plain health check (no data) is on **:8081**, for load balancers and Docker.
-- Six built-in decoys are active immediately; add your own in `easypot.config.json`.
+That puts Caddy (automatic HTTPS) in front of EasyPot, in front of your app. The built-in decoys are live on the first request; real pages on your site at the same paths are detected at startup and left alone.
 
-Docker:
+**Read the [production guide](docs/SELF_HOSTING.md)** before pointing real traffic at it. It covers the three common setups (app in Docker Compose, app on another server, app on the same server), locking down your app so nobody can go around EasyPot, running behind Cloudflare, custom decoys, updates and troubleshooting. The same guide is on the website's Docs page.
 
-```bash
-docker build -t easypot .
-docker run -d -p 8080:8080 -p 127.0.0.1:8081:8081 \
-  -e EASYPOT_UPSTREAM=http://host.docker.internal:3000 \
-  -v easypot-data:/var/lib/easypot \
-  -e EASYPOT_LOG_PATH=/var/lib/easypot/easypot-hits.jsonl \
-  easypot
-```
+## Configuration
 
-**Fastest full deploy:** [`deploy/protect`](deploy/protect/README.md) runs Caddy (automatic HTTPS) in front of EasyPot — point DNS at a server, set your app's address in `.env`, `docker compose up -d`. For the full walkthrough, from an empty server to verifying it's live, see [**docs/SELF_HOSTING.md**](docs/SELF_HOSTING.md).
+Everything can be set with environment variables, or in `easypot.config.json` (see [`easypot.config.example.json`](easypot.config.example.json)).
 
-## Deploying in front of a site
+| Variable | Config key | Default | |
+|---|---|---|---|
+| `EASYPOT_UPSTREAM` | `upstream` | *(required)* | Your app, e.g. `http://app:3000` |
+| `EASYPOT_TRUST_PROXY` | `trustProxy` | `false` | Number of proxies in front of EasyPot that append to `X-Forwarded-For` |
+| `EASYPOT_LOG_PATH` | `logPath` | `/var/lib/easypot/easypot-hits.jsonl` in Docker | Where decoy hits are written |
+| `EASYPOT_LOG_MAX_MB` | `logMaxBytes` | 50 MB | Rotate the hit log to `.1` past this size |
+| `EASYPOT_EXCLUDE` | `exclude` | none | Comma-separated paths that always reach your app |
+| `EASYPOT_PORT` | `listen.port` | `8080` | Port for traffic |
+| `EASYPOT_HEALTH_PORT` | `health.port` | `8081` | Health check, used by Docker |
 
-EasyPot is a reverse proxy. Put it wherever your traffic already flows:
-
-- **Behind Cloudflare, a load balancer or nginx:** set `trustProxy` to the number of proxies in front of EasyPot: `1` for one, `2` for two in a row. EasyPot reads the client address that many entries from the right of `X-Forwarded-For`; set it too high and visitors can spoof their address.
-- **Directly on the edge:** terminate TLS in front of it (Caddy, nginx, or a cloud load balancer) and forward to `:8080`.
+**`trustProxy` matters.** EasyPot reads the visitor's address that many entries from the right of `X-Forwarded-For` and ignores anything further left, which visitors can forge. Behind Caddy alone it's `1`; with Cloudflare in front of Caddy it's `2` (see the guide). Set it too high and visitors can choose the address that gets logged.
 
 ## Writing your own decoys
 
@@ -58,7 +56,8 @@ EasyPot is a reverse proxy. Put it wherever your traffic already flows:
 
 - `paths` is exact matches, or a path ending in `*` for a prefix (`"/api/internal/*"` matches anything underneath it).
 - `status`, `contentType` and `headers` are optional (default: `200`, `text/plain`).
-- Set `"useBuiltinDecoys": false` to replace the built-in six entirely with your own.
+- `exclude` lists paths that must always reach your app.
+- Set `"useBuiltinDecoys": false` to replace the built-in decoys entirely with your own.
 
 See [`easypot.config.example.json`](easypot.config.example.json) for the full shape.
 
@@ -92,10 +91,10 @@ The hosted product adds the full detection engine on top of this: risk scoring t
 ## Development
 
 ```bash
-npm test
+npm install
+npm test        # build, run test/basic.mjs, and check the website's docs page is up to date
+npm run docs    # regenerate site/docs.html after editing docs/SELF_HOSTING.md
 ```
-
-One test file (`test/basic.mjs`): config loading, built-in and custom decoys, prefix matching, forwarding, `trustProxy`, the health check.
 
 ## License
 

@@ -3,16 +3,19 @@ import { ConfigError, loadConfig } from './config.js';
 import { DecoyRouter, builtinDecoys } from './decoys.js';
 import { HitLogger } from './logger.js';
 import { Proxy } from './proxy.js';
+import { skipRealPages } from './probe.js';
 
 async function main(): Promise<void> {
   const cfg = loadConfig();
-  const decoys = new DecoyRouter([...(cfg.useBuiltinDecoys ? builtinDecoys() : []), ...cfg.decoys]);
-  const logger = new HitLogger(cfg.logPath);
+  const builtins = cfg.useBuiltinDecoys ? builtinDecoys() : [];
+  const decoys = new DecoyRouter([...builtins, ...cfg.decoys], cfg.exclude);
+  if (builtins.length && cfg.checkRealPages) await skipRealPages(cfg.upstream, builtins, decoys);
+  const logger = new HitLogger(cfg.logPath, cfg.logMaxBytes);
   const proxy = new Proxy(cfg, decoys, logger);
 
   const server = http.createServer({ requestTimeout: 120_000, headersTimeout: 30_000 }, proxy.handler);
   server.listen(cfg.listen.port, cfg.listen.host, () => {
-    console.log(`[easypot] protecting ${cfg.upstream} on http://${cfg.listen.host}:${cfg.listen.port}`);
+    console.log(`[easypot] listening on port ${cfg.listen.port}, forwarding to ${cfg.upstream}`);
     console.log(`[easypot] ${decoys.all.length} decoy(s) active${cfg.logPath ? `, logging hits to ${cfg.logPath}` : ''}`);
   });
 
@@ -20,7 +23,7 @@ async function main(): Promise<void> {
     ? http.createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('ok'); })
     : null;
   health?.listen(cfg.health.port, cfg.health.host, () => {
-    console.log(`[easypot] health check → http://${cfg.health.host}:${cfg.health.port}`);
+    console.log(`[easypot] health check on port ${cfg.health.port}`);
   });
 
   const shutdown = () => {

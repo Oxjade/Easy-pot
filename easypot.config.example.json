@@ -1,21 +1,18 @@
 {
-  "listen": { "host": "0.0.0.0", "port": 8080 },
-
-  "upstream": "http://127.0.0.1:3000",
-  "preserveHost": false,
-
+  "upstream": "http://10.0.1.20:3000",
   "trustProxy": 1,
 
-  "logPath": "./easypot-hits.jsonl",
+  "logPath": "/var/lib/easypot/easypot-hits.jsonl",
+  "logMaxBytes": 52428800,
 
   "useBuiltinDecoys": true,
 
   "decoys": [
     {
-      "id": "backup-zip",
+      "id": "site-backup",
       "paths": ["/site-backup.zip", "/www-backup.zip"],
-      "contentType": "text/plain",
-      "body": "Not a real archive."
+      "contentType": "application/zip",
+      "body": "PK"
     },
     {
       "id": "internal-api",
@@ -24,7 +21,5 @@
       "contentType": "application/json",
       "body": "{\"error\":\"unauthorized\"}"
     }
-  ],
-
-  "health": { "host": "127.0.0.1", "port": 8081 }
+  ]
 }
