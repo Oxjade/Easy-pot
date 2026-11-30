@@ -39,6 +39,16 @@ export function middleware(request) {
 
 Decoy hits land in your app's logs as one JSON line each, or wherever you send them with `onHit`. The fake admin login is off by default so it can't cover a real `/admin`; turn it on with `easypot({ logins: true })`. See the [production guide](docs/SELF_HOSTING.md#in-your-apps-code) for all options.
 
+## Canaries for your site
+
+Fake endpoints that look like they belong to *your* site, generated from its real paths: `/api/v1/admin/orders` next to `/api/v1/orders`, `/checkout.php.bak` next to `/checkout.php`. Only someone enumerating your site ever requests one.
+
+```bash
+npx easypot canaries https://example.com --path /api/v1/orders --nginx easypot-canaries.conf
+```
+
+It maps your site from `robots.txt` and sitemaps (plus any routes you name), checks every candidate against the live site so a canary never replaces a real route, and writes `easypot-canaries.json` for `easypot({ decoys })`, `EASYPOT_CANARIES_FILE`, or nginx. See [Canaries for your site](docs/SELF_HOSTING.md#canaries-for-your-site).
+
 ## Run it as a service
 
 For apps in other languages, or if you'd rather not touch application code.
@@ -71,6 +81,7 @@ Everything can be set with environment variables, or in `easypot.config.json` (s
 | `EASYPOT_TRUST_PROXY` | `trustProxy` | `false` | Number of proxies in front of EasyPot that append to `X-Forwarded-For` |
 | `EASYPOT_LOG_PATH` | `logPath` | `/var/lib/easypot/easypot-hits.jsonl` in Docker | Where decoy hits are written; `-` for standard output |
 | `EASYPOT_LOG_MAX_MB` | `logMaxBytes` | 50 MB | Rotate the hit log to `.1` past this size |
+| `EASYPOT_CANARIES_FILE` | `canariesFile` | none | A file written by `easypot canaries`; its canaries are added |
 | `EASYPOT_EXCLUDE` | `exclude` | none | Comma-separated paths that always reach your app |
 | `EASYPOT_PORT` | `listen.port` | `8080` | Port for traffic |
 | `EASYPOT_HEALTH_PORT` | `health.port` | `8081` | Health check, used by Docker |

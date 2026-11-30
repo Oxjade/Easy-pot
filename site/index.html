@@ -111,6 +111,7 @@
           <li><code>.aws/credentials</code> — a fake AWS credentials file.</li>
           <li><code>backup.sql</code>, <code>db.sql</code>, <code>dump.sql</code> — a fake database dump.</li>
           <li><code>/admin</code>, <code>/wp-login.php</code> — a fake admin login page.</li>
+          <li>Canaries for your site: <code>npx easypot canaries https://yoursite.com</code> maps your real paths and writes look-alikes around them, like <code>/api/v1/admin/orders</code> next to <code>/api/v1/orders</code>.</li>
           <li>Your own — any path (or prefix, like <code>/api/internal/*</code>), any status, any body, in <code>easypot.config.json</code>.</li>
           <li>Real pages are never covered: if your site has a real <code>/admin</code> or <code>/wp-login.php</code>, EasyPot spots it at startup and leaves it alone.</li>
         </ul>

@@ -22,6 +22,8 @@ export interface Config {
   useBuiltinDecoys: boolean;
   /** Your own decoy endpoints, on top of (or instead of) the built-in ones. */
   decoys: DecoyDef[];
+  /** A canary file written by `easypot canaries`; its decoys are added to the others. */
+  canariesFile: string;
   /** Paths that must always reach your app, never a decoy, e.g. a real "/admin". */
   exclude: string[];
   /** At startup, switch off any built-in decoy whose path is a real page on your app. */
@@ -42,6 +44,7 @@ const defaults: Config = {
   logMaxBytes: 50 * 1024 * 1024,
   useBuiltinDecoys: true,
   decoys: [],
+  canariesFile: '',
   exclude: [],
   checkRealPages: true,
   health: { host: '127.0.0.1', port: 8081 },
@@ -77,8 +80,16 @@ export function loadConfig(path = process.env.EASYPOT_CONFIG ?? './easypot.confi
   if (env.EASYPOT_LOG_MAX_MB) cfg.logMaxBytes = Number(env.EASYPOT_LOG_MAX_MB) * 1024 * 1024;
   if (env.EASYPOT_HEALTH_PORT) cfg.health.port = Number(env.EASYPOT_HEALTH_PORT);
   if (env.EASYPOT_HEALTH_HOST) cfg.health.host = env.EASYPOT_HEALTH_HOST;
+  if (env.EASYPOT_CANARIES_FILE) cfg.canariesFile = env.EASYPOT_CANARIES_FILE;
   if (env.EASYPOT_EXCLUDE) cfg.exclude = env.EASYPOT_EXCLUDE.split(',').map(s => s.trim()).filter(Boolean);
 
+  if (cfg.canariesFile) {
+    if (!existsSync(cfg.canariesFile)) throw new ConfigError(`canary file ${cfg.canariesFile} doesn't exist: create it with \`easypot canaries https://your-site\``);
+    let parsed: { decoys?: unknown };
+    try { parsed = JSON.parse(readFileSync(cfg.canariesFile, 'utf8')); } catch (e) { throw new ConfigError(`${cfg.canariesFile} is not valid JSON: ${(e as Error).message}`); }
+    if (!Array.isArray(parsed.decoys)) throw new ConfigError(`${cfg.canariesFile} has no "decoys" list: create it with \`easypot canaries https://your-site\``);
+    cfg.decoys = [...cfg.decoys, ...(parsed.decoys as DecoyDef[])];
+  }
   for (const d of cfg.decoys) {
     if (!d.id || !Array.isArray(d.paths) || !d.paths.length || typeof d.body !== 'string') {
       throw new ConfigError(`every entry in "decoys" needs an "id", a non-empty "paths" array and a "body" string: ${JSON.stringify(d)}`);

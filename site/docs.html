@@ -76,7 +76,7 @@
   <div class="wrap doc-wrap">
     <aside class="doc-toc" aria-label="On this page">
       <p>On this page</p>
-      <ol><li><a href="#how-it-fits-in">How it fits in</a></li><li><a href="#in-your-apps-code">In your app's code</a></li><li><a href="#beside-your-existing-proxy">Beside your existing proxy</a></li><li><a href="#in-front-of-your-app">In front of your app</a></li><li><a href="#behind-cloudflare">Behind Cloudflare</a></li><li><a href="#your-own-decoys">Your own decoys</a></li><li><a href="#day-to-day-operation">Day-to-day operation</a></li><li><a href="#troubleshooting">Troubleshooting</a></li></ol>
+      <ol><li><a href="#how-it-fits-in">How it fits in</a></li><li><a href="#in-your-apps-code">In your app's code</a></li><li><a href="#beside-your-existing-proxy">Beside your existing proxy</a></li><li><a href="#in-front-of-your-app">In front of your app</a></li><li><a href="#behind-cloudflare">Behind Cloudflare</a></li><li><a href="#canaries-for-your-site">Canaries for your site</a></li><li><a href="#your-own-decoys">Your own decoys</a></li><li><a href="#day-to-day-operation">Day-to-day operation</a></li><li><a href="#troubleshooting">Troubleshooting</a></li></ol>
     </aside>
     <main class="doc" id="guide">
       <h1>Running EasyPot in production</h1>
@@ -374,6 +374,25 @@ sudo ufw enable</code></pre>
 	reverse_proxy easypot:8080
 }</code></pre></li><li>set <strong>SSL/TLS → Overview</strong> to <strong>Full (strict)</strong>.</li></ul>
       <p>Finally, in your cloud firewall, allow port 443 only from Cloudflare's ranges, so nobody who finds your server's IP can go around Cloudflare. Port 80 isn't needed with an Origin Certificate.</p>
+      <h2 id="canaries-for-your-site">Canaries for your site</h2>
+      <p>The built-in decoys are paths every scanner on the internet tries. Canaries are fake endpoints that look like they belong to <strong>your</strong> site, generated from your real paths: next to <code>/api/v1/orders</code> you get <code>/api/v1/admin/orders</code>, <code>/api/internal/orders</code> and <code>/api/v1/orders/export</code>; next to <code>/checkout.php</code> you get <code>/checkout.php.bak</code>. No page links to them, so the only people who ever request one are enumerating your site.</p>
+      <p>Run this from your own computer (any machine with Node 20 or later), against your own site:</p>
+      <pre class="doc-code" data-lang="bash"><code>npx easypot canaries https://example.com --nginx easypot-canaries.conf</code></pre>
+      <pre class="doc-code" data-lang="text"><code>Mapping https://example.com …
+  9 real path(s) from robots.txt, sitemap
+  checking 28 candidate(s) against the live site …
+
+28 canaries written to easypot-canaries.json:
+  /api/v2/admin/payments
+  /api/internal/payments
+  /checkout.php.bak
+  …</code></pre>
+      <ul><li>It reads your <code>robots.txt</code> and sitemaps to find your real paths, generates canaries around them, then checks each one against your live site and leaves out anything your site already answers. A canary never replaces a real route.</li><li>APIs rarely appear in sitemaps, so name your API routes too: <code>--path /api/v1/orders</code> (repeatable), or <code>--paths-file routes.txt</code> with one path per line, from your router or your access logs.</li><li>At most 40 canaries by default (<code>--max</code> to change). Re-run it whenever your site changes: canaries that are already live are kept.</li></ul>
+      <p>Then load the file wherever EasyPot runs:</p>
+      <ul><li><strong>In your app's code:</strong><pre class="doc-code" data-lang="js"><code>import { readFileSync } from 'node:fs';
+const canaries = JSON.parse(readFileSync('./easypot-canaries.json', 'utf8'));
+app.use(easypot({ decoys: canaries.decoys }));</code></pre> In Next.js, <code>import canaries from './easypot-canaries.json'</code> and pass <code>canaries.decoys</code> the same way.</li><li><strong>Beside your existing proxy:</strong> mount the file into the container and set <code>EASYPOT_CANARIES_FILE</code>:<pre class="doc-code" data-lang="bash"><code>-v /path/to/easypot-canaries.json:/etc/easypot/canaries.json:ro -e EASYPOT_CANARIES_FILE=/etc/easypot/canaries.json</code></pre> Then copy <code>easypot-canaries.conf</code> to <code>/etc/nginx/snippets/</code> and include it next to <code>easypot-decoys.conf</code>. Its rules are exact-match locations, so they work wherever you put them in the <code>server { }</code> block.</li><li><strong>In front of your app:</strong> mount the file the same way, under the <code>easypot</code> service's <code>volumes:</code>, and set <code>EASYPOT_CANARIES_FILE</code> in its <code>environment:</code>.</li></ul>
+      <p>API canaries answer <code>401</code> with a JSON error, backup files answer with a fake config file, and section canaries answer <code>403</code>. EasyPot Pro maps your site on its own, including crawling your pages, your OpenAPI spec and your JavaScript, keeps the canaries current as your site changes, and answers each one in the same format as the real endpoint next to it.</p>
       <h2 id="your-own-decoys">Your own decoys</h2>
       <p>Six decoys are built in: <code>.env</code> files, <code>.git/config</code> and <code>.git/HEAD</code>, <code>.aws/credentials</code>, database dumps, and admin logins. To add your own, create <code>easypot.config.json</code>:</p>
       <pre class="doc-code" data-lang="json"><code>{
