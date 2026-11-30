@@ -3,7 +3,8 @@ WORKDIR /app
 COPY package.json package-lock.json tsconfig.json ./
 RUN npm ci --ignore-scripts
 COPY src ./src
-RUN npm run build
+# The container runs the server, so only the ESM build is needed here.
+RUN npx tsc -p tsconfig.json
 
 FROM node:22-alpine
 WORKDIR /app
