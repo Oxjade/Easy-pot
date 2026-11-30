@@ -1,19 +1,49 @@
 {
   "name": "easypot",
   "version": "0.1.0",
-  "description": "A reverse proxy that serves fake decoy endpoints (.env, admin logins, database backups) instead of your real app, and logs who touched them.",
+  "description": "Fake .env files, .git configs and database dumps for whoever goes looking, with a log of who asked. Node middleware, web-standard handler, or a standalone proxy.",
   "license": "UNLICENSED",
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.13"
+    "node": ">=20"
   },
+  "main": "./dist/cjs/lib/index.js",
+  "types": "./dist/lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/lib/index.d.ts",
+      "import": "./dist/lib/index.js",
+      "require": "./dist/cjs/lib/index.js"
+    },
+    "./web": {
+      "types": "./dist/lib/web.d.ts",
+      "import": "./dist/lib/web.js",
+      "require": "./dist/cjs/lib/web.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "keywords": [
+    "security",
+    "honeypot",
+    "deception",
+    "decoy",
+    "middleware",
+    "express",
+    "nextjs",
+    "cloudflare-workers"
+  ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "start": "node --disable-warning=ExperimentalWarning dist/index.js",
-    "dev": "tsc -p tsconfig.json && node --disable-warning=ExperimentalWarning dist/index.js",
-    "test": "tsc -p tsconfig.json && node --disable-warning=ExperimentalWarning test/basic.mjs && node scripts/build-docs.mjs --check",
-    "docs": "node scripts/build-docs.mjs"
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.cjs.json && node -e \"require('fs').writeFileSync('dist/cjs/package.json', JSON.stringify({ type: 'commonjs' }))\"",
+    "start": "node dist/index.js",
+    "dev": "npm run build && node dist/index.js",
+    "test": "npm run build && node --disable-warning=ExperimentalWarning test/basic.mjs && node test/lib.mjs && node scripts/build-docs.mjs --check",
+    "docs": "node scripts/build-docs.mjs",
+    "prepare": "npm run build"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

@@ -12,7 +12,36 @@ Point EasyPot at your site. Requests to a handful of classic attacker paths — 
 
 This is the free, open-source, self-hosted tool. It does one job: create and serve fake endpoints. It does not score visitors, block anyone, read the hit log back to you, or send alerts anywhere — see [EasyPot Pro](#easypot-pro) below if you want that.
 
-## Run it in production
+## Add it to your app
+
+The easiest way: one package, one line, shipped with your next deploy. No server, no Docker, no DNS or proxy changes.
+
+```bash
+npm install github:Oxjade/Easy-pot
+```
+
+```js
+// Express
+import { easypot } from 'easypot';
+app.use(easypot());
+```
+
+```js
+// Next.js middleware.js (also Cloudflare Workers, Hono, Bun, Deno via easypot/web)
+import { NextResponse } from 'next/server';
+import { easypot } from 'easypot/web';
+
+const decoys = easypot();
+export function middleware(request) {
+  return decoys(request) ?? NextResponse.next();
+}
+```
+
+Decoy hits land in your app's logs as one JSON line each, or wherever you send them with `onHit`. The fake admin login is off by default so it can't cover a real `/admin`; turn it on with `easypot({ logins: true })`. See the [production guide](docs/SELF_HOSTING.md#in-your-apps-code) for all options.
+
+## Run it as a service
+
+For apps in other languages, or if you'd rather not touch application code.
 
 **Beside your existing setup** (recommended for live sites). Nothing about your infrastructure changes: run EasyPot anywhere on your private network, then add one rule to the nginx, load balancer or ingress you already have, sending only the decoy paths to it.
 

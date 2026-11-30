@@ -1,12 +1,19 @@
 # Running EasyPot in production
 
-EasyPot answers requests for paths that no real visitor ever asks for (`/.env`, `/.git/config`, `/backup.sql`, …) with convincing fakes, and logs who asked. This guide covers both ways to run it on a live site. Replace `example.com` with your domain throughout.
+EasyPot answers requests for paths that no real visitor ever asks for (`/.env`, `/.git/config`, `/backup.sql`, …) with convincing fakes, and logs who asked. This guide covers the three ways to add it to a live site. Replace `example.com` with your domain throughout.
 
 ## How it fits in
 
-There are two ways to add EasyPot. Pick by how your site runs today.
+Pick by how your site runs today. Most teams want the first.
 
-**Option 1: beside your existing setup.** Recommended for live sites. Your DNS, CDN, load balancer and app stay exactly as they are. You add one routing rule to the nginx, load balancer or ingress you already run, sending only the decoy paths to EasyPot.
+**In your app's code (easiest).** Install a package and add one line. No server, no Docker, no proxy or DNS changes: it ships with your next deploy. Works with Express and other Node frameworks, Next.js, Cloudflare Workers, Hono, Bun and Deno.
+
+```text
+visitors ─▶ your app ─▶ easypot() ─▶ /.env, /.git/config, … get fakes, logged
+                             └─────▶ everything else continues to your routes
+```
+
+**Beside your existing proxy.** For apps in other languages, or when you'd rather not touch application code. Your DNS, CDN, load balancer and app stay exactly as they are. You add one routing rule to the nginx, load balancer or ingress you already run, sending only the decoy paths to EasyPot.
 
 ```text
 visitors ─▶ your CDN / load balancer / nginx ─▶ your app       (unchanged)
@@ -17,14 +24,118 @@ visitors ─▶ your CDN / load balancer / nginx ─▶ your app       (unchange
 - If EasyPot is down, only the decoy paths are affected; they return an ordinary 404.
 - EasyPot only sees scanner traffic, so the smallest instance you have is plenty.
 
-**Option 2: in front of your app.** For new or small sites without a proxy of their own. EasyPot sits in front of all traffic, with Caddy for automatic HTTPS, and forwards real visitors to your app. Pointing your domain at a new server is part of the setup.
+**In front of your app.** For new or small sites without a proxy of their own. EasyPot sits in front of all traffic, with Caddy for automatic HTTPS, and forwards real visitors to your app. Pointing your domain at a new server is part of the setup.
 
 ```text
 visitors ─HTTPS─▶ Caddy ─▶ EasyPot ─▶ your app
                               └─ /.env, /.git/config, … get fakes, logged
 ```
 
-## Option 1: Beside your existing setup
+## In your app's code
+
+### 1. Install
+
+```bash
+npm install github:Oxjade/Easy-pot
+```
+
+It installs under the name `easypot` and builds itself on install. It has no dependencies and works on Node 20 or later.
+
+### 2. Add one line
+
+**Express** (and Connect-style frameworks). Add it before your routes:
+
+```js
+import express from 'express';
+import { easypot } from 'easypot';
+
+const app = express();
+app.set('trust proxy', 1);   // if you're behind a load balancer: lets EasyPot log the visitor's real IP
+app.use(easypot());
+```
+
+CommonJS works too: `const { easypot } = require('easypot');`.
+
+**Next.js.** In `middleware.js` (or `middleware.ts`) at the root of your project:
+
+```js
+import { NextResponse } from 'next/server';
+import { easypot } from 'easypot/web';
+
+const decoys = easypot();
+
+export function middleware(request) {
+  return decoys(request) ?? NextResponse.next();
+}
+
+export const config = { matcher: '/((?!_next/static|_next/image|favicon.ico).*)' };
+```
+
+If you already have a middleware, add the `decoys(request)` check at the top of it.
+
+**Cloudflare Workers, Hono, Bun, Deno.** `easypot/web` takes a standard `Request` and returns a `Response` for a decoy path, or `undefined` for anything else. In a Worker on your site's route:
+
+```js
+import { easypot } from 'easypot/web';
+
+const decoys = easypot();
+
+export default {
+  async fetch(request) {
+    return decoys(request) ?? fetch(request);
+  },
+};
+```
+
+**Plain Node `http` server:**
+
+```js
+import { easypot } from 'easypot';
+
+const decoys = easypot({ trustProxy: 1 });
+
+http.createServer((req, res) => {
+  if (decoys(req, res)) return;
+  // …your app…
+});
+```
+
+### 3. Deploy and check
+
+Deploy as you normally do. Then, from your own computer:
+
+```bash
+# Your real site, unchanged
+curl -I https://example.com/
+
+# A decoy, answered by EasyPot
+curl https://example.com/.env
+```
+
+The hit shows up in your app's normal logs as one JSON line:
+
+```json
+{"source":"easypot","ts":"2026-11-29T09:14:02.511Z","ip":"198.51.100.24","method":"GET","path":"/.env","decoy":"env-file","user_agent":"curl/8.5.0"}
+```
+
+### Options
+
+```js
+easypot({
+  logins: true,                       // also fake /admin, /wp-admin, /wp-login.php (off by default)
+  decoys: [                           // your own, see "Your own decoys"
+    { id: 'internal-api', paths: ['/api/internal/*'], status: 401, contentType: 'application/json', body: '{"error":"unauthorized"}' },
+  ],
+  exclude: ['/.env.local'],           // paths that must always reach your app
+  onHit: hit => logger.warn(hit),     // send hits to your own logger instead of the console
+})
+```
+
+- Leave `logins` off if your app has a real `/admin`, `/wp-admin` or `/wp-login.php`: the decoy would answer before your route does.
+- `onHit` receives `{ ts, ip, method, path, decoy, user_agent }`. If it throws, the request still completes normally.
+- **Visitor IPs.** In Express, EasyPot uses `req.ip`, so set Express's `trust proxy` to the number of proxies in front of your app. On plain Node, pass `trustProxy`. `easypot/web` reads `CF-Connecting-IP`, then `X-Real-IP`, then the last `X-Forwarded-For` entry, which Cloudflare, Vercel and Netlify set for you. On other setups, pass `ip: request => …` to say where to find it.
+
+## Beside your existing proxy
 
 ### 1. Run EasyPot
 
@@ -172,7 +283,7 @@ docker exec easypot cat /var/lib/easypot/easypot-hits.jsonl
 
 If the IP is your proxy's or load balancer's address instead of yours, adjust `EASYPOT_TRUST_PROXY` (see step 1).
 
-## Option 2: In front of your app
+## In front of your app
 
 ### Before you start
 
@@ -376,9 +487,11 @@ curl --max-time 5 http://203.0.113.50:3000/
 
 Skip this unless Cloudflare proxies your domain (orange cloud).
 
-**Option 1.** Set `EASYPOT_TRUST_PROXY=2`: Cloudflare and then your nginx or load balancer each add to `X-Forwarded-For`. Also allow ports 80 and 443 on your origin only from [Cloudflare's ranges](https://www.cloudflare.com/ips/), so nobody can reach it directly and claim to be someone else.
+**In your app's code.** `easypot/web` reads Cloudflare's `CF-Connecting-IP` header by itself. With Express, count Cloudflare in `trust proxy` (for example `2` for Cloudflare plus a load balancer).
 
-**Option 2.** Two things change.
+**Beside your existing proxy.** Set `EASYPOT_TRUST_PROXY=2`: Cloudflare and then your nginx or load balancer each add to `X-Forwarded-For`. Also allow ports 80 and 443 on your origin only from [Cloudflare's ranges](https://www.cloudflare.com/ips/), so nobody can reach it directly and claim to be someone else.
+
+**In front of your app.** Two things change.
 
 *Real visitor IPs.* Without this, every hit is logged with a Cloudflare address. Tell Caddy to trust Cloudflare and EasyPot to look one hop further:
 
@@ -423,26 +536,27 @@ Six decoys are built in: `.env` files, `.git/config` and `.git/HEAD`, `.aws/cred
 
 - `paths` are exact matches, or end in `*` to cover everything underneath.
 - `status` defaults to `200` and `contentType` to `text/plain`; `headers` adds extra response headers.
-- `exclude` lists paths that must always reach your app (option 2). Use it for real pages the startup check can't spot, such as client-side routes in a single-page app, which return the same page for every URL.
+- `exclude` lists paths that must always reach your app. Use it for real pages the startup check can't spot, such as client-side routes in a single-page app, which return the same page for every URL.
 - `"useBuiltinDecoys": false` turns the built-in decoys off.
 
 Mount the file at `/etc/easypot/easypot.config.json` in the container:
 
-- **Option 1:** add `-v /path/to/easypot.config.json:/etc/easypot/easypot.config.json:ro` to `docker run`, and add your new paths to your nginx, load balancer or ingress rule too.
-- **Option 2, layout A:** add `- ./easypot.config.json:/etc/easypot/easypot.config.json:ro` under the `easypot` service's `volumes:`.
-- **Option 2, layouts B and C:** put the file in `deploy/protect/` and uncomment the matching line in its `docker-compose.yml`.
+- **In your app's code:** pass them to `easypot({ decoys: [...] })` instead; no file needed.
+- **Beside your existing proxy:** add `-v /path/to/easypot.config.json:/etc/easypot/easypot.config.json:ro` to `docker run`, and add your new paths to your nginx, load balancer or ingress rule too.
+- **In front of your app, layout A:** add `- ./easypot.config.json:/etc/easypot/easypot.config.json:ro` under the `easypot` service's `volumes:`.
+- **In front of your app, layouts B and C:** put the file in `deploy/protect/` and uncomment the matching line in its `docker-compose.yml`.
 
 EasyPot refuses to start if the file has a mistake, and says which entry is wrong.
 
 ## Day-to-day operation
 
-**The hit log.** Each decoy hit is one JSON line (`ts`, `ip`, `method`, `path`, `decoy`, `user_agent`) in `/var/lib/easypot/easypot-hits.jsonl`. Watch it live:
+**The hit log.** Each decoy hit is one JSON line (`ts`, `ip`, `method`, `path`, `decoy`, `user_agent`). In your app's code, it goes to your app's logs (or `onHit`). Run as a container, it goes to `/var/lib/easypot/easypot-hits.jsonl`. Watch that live:
 
 ```bash
-# Option 1
+# Beside your existing proxy
 docker exec easypot tail -f /var/lib/easypot/easypot-hits.jsonl
 
-# Option 2
+# In front of your app
 docker compose exec easypot tail -f /var/lib/easypot/easypot-hits.jsonl
 ```
 
@@ -450,28 +564,30 @@ Any log shipper (Vector, Fluent Bit, Promtail, the Datadog agent…) can forward
 
 **Update EasyPot.**
 
-- **Option 1:** `git pull` in your clone, `docker build -t easypot .`, then `docker rm -f easypot` and run the same `docker run` command again. The hit log is kept in its volume.
-- **Option 2, layout A:** `git -C easypot pull`, then `docker compose up -d --build`.
-- **Option 2, layouts B and C:** `git pull` in `Easy-pot/deploy/protect`, then `docker compose up -d --build`.
+- **In your app's code:** `npm install github:Oxjade/Easy-pot` again, then deploy.
+- **Beside your existing proxy:** `git pull` in your clone, `docker build -t easypot .`, then `docker rm -f easypot` and run the same `docker run` command again. The hit log is kept in its volume.
+- **In front of your app, layout A:** `git -C easypot pull`, then `docker compose up -d --build`.
+- **In front of your app, layouts B and C:** `git pull` in `Easy-pot/deploy/protect`, then `docker compose up -d --build`.
 
 Your `.env`, `Caddyfile`, nginx files and `easypot.config.json` are never touched by an update.
 
 **Restarts and reboots** are handled for you: everything runs with `restart: unless-stopped`, and Docker starts on boot.
 
-**Backups:** there's nothing critical to back up. The hit log is in the `easypot-data` volume; in option 2, certificates are in `caddy-data` and are re-issued automatically if lost.
+**Backups:** there's nothing critical to back up. The hit log is in the `easypot-data` volume; in front of your app, certificates are in `caddy-data` and are re-issued automatically if lost.
 
 **Remove EasyPot.**
 
-- **Option 1:** remove the routing rule (or the `include` line) and reload, then `docker rm -f easypot`.
-- **Option 2:** `docker compose down` (add `-v` to delete the hit log and certificates too). In layout A, also remove the `easypot` and `caddy` services and give your app back its `ports:`.
+- **In your app's code:** remove the line and `npm uninstall easypot`.
+- **Beside your existing proxy:** remove the routing rule (or the `include` line) and reload, then `docker rm -f easypot`.
+- **In front of your app:** `docker compose down` (add `-v` to delete the hit log and certificates too). In layout A, also remove the `easypot` and `caddy` services and give your app back its `ports:`.
 
 ## Troubleshooting
 
-**`easypot` keeps restarting.** Check its logs (`docker logs easypot` or `docker compose logs easypot`). EasyPot refuses to start on a configuration mistake and says what's wrong: no upstream set (option 2), an upstream set in decoys-only mode (option 1), an upstream that isn't an `http://` or `https://` URL, or a malformed decoy in `easypot.config.json`.
+**`easypot` keeps restarting.** Check its logs (`docker logs easypot` or `docker compose logs easypot`). EasyPot refuses to start on a configuration mistake and says what's wrong: no upstream set (in front of your app), an upstream set in decoys-only mode (beside your proxy), an upstream that isn't an `http://` or `https://` URL, or a malformed decoy in `easypot.config.json`.
 
-**A decoy path shows your site's own 403 or 404 page (option 1).** The rule isn't reaching EasyPot. In nginx, the `include` must come before any other regex `location` that matches dotfiles, such as `location ~ /\.`. On a load balancer, the EasyPot rules need a higher priority than your existing ones.
+**A decoy path shows your site's own 403 or 404 page.** In your app's code, `easypot()` must be added before your other routes and middleware. Beside your proxy, the rule isn't reaching EasyPot: in nginx, the `include` must come before any other regex `location` that matches dotfiles, such as `location ~ /\.`. On a load balancer, the EasyPot rules need a higher priority than your existing ones.
 
-**Your site returns "Bad gateway" (option 2).** EasyPot is running but can't reach your app. Test from inside the container, using your `UPSTREAM` value:
+**Your site returns "Bad gateway" (in front of your app).** EasyPot is running but can't reach your app. Test from inside the container, using your `UPSTREAM` value:
 
 ```bash
 docker compose exec easypot wget -qO- -T 5 http://app:3000/
@@ -479,10 +595,10 @@ docker compose exec easypot wget -qO- -T 5 http://app:3000/
 
 If that fails: check the service name or IP and the port; in layout C, make sure the app listens on `0.0.0.0`; in layout B, make sure the app server's firewall allows the EasyPot server.
 
-**No HTTPS, or a certificate error (option 2).** Run `docker compose logs caddy`. Almost always, either DNS doesn't point at this server yet (`dig +short example.com`), or ports 80 and 443 are closed in your cloud firewall.
+**No HTTPS, or a certificate error (in front of your app).** Run `docker compose logs caddy`. Almost always, either DNS doesn't point at this server yet (`dig +short example.com`), or ports 80 and 443 are closed in your cloud firewall.
 
 **Every hit has the same IP.**
 - If you're testing from the server itself, you'll see a local or Docker network address. Test from another machine.
-- Otherwise `EASYPOT_TRUST_PROXY` doesn't match the number of proxies in front of EasyPot. See [Behind Cloudflare](#behind-cloudflare) if a CDN is involved.
+- Otherwise the number of trusted proxies is wrong: Express's `trust proxy`, `trustProxy`, or `EASYPOT_TRUST_PROXY`, depending on how you run it. See [Behind Cloudflare](#behind-cloudflare) if a CDN is involved.
 
-**A real page on your site now shows a fake login or file (option 2).** Add its path to `exclude` (see [Your own decoys](#your-own-decoys)) and run `docker compose up -d`. EasyPot already skips real pages it can detect at startup. If your app wasn't reachable during startup, the startup log says the check was skipped; restarting EasyPot once the app is up runs it again.
+**A real page on your site now shows a fake login or file.** In your app's code, turn `logins` off or add the path to `exclude`. In front of your app, add its path to `exclude` (see [Your own decoys](#your-own-decoys)) and run `docker compose up -d`. EasyPot already skips real pages it can detect at startup. If your app wasn't reachable during startup, the startup log says the check was skipped; restarting EasyPot once the app is up runs it again.

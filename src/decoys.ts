@@ -1,8 +1,10 @@
-import { randomBytes } from 'node:crypto';
 import type { DecoyDef, ReqCtx } from './types.js';
 
-const hex = (n: number) => randomBytes(n).toString('hex');
-const b64 = (n: number) => randomBytes(n).toString('base64').replace(/[+/=]/g, c => ({ '+': 'A', '/': 'B', '=': '' })[c]!);
+// Web Crypto, not node:crypto, so this file also runs in edge runtimes (Next.js middleware, Cloudflare Workers).
+const bytes = (n: number) => globalThis.crypto.getRandomValues(new Uint8Array(n));
+const hex = (n: number) => Array.from(bytes(n), b => b.toString(16).padStart(2, '0')).join('');
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+const b64 = (n: number) => Array.from(bytes(Math.ceil(n * 4 / 3)), b => B64[b % 62]).join('');
 
 /**
  * Half a dozen classic decoys, so EasyPot is useful the moment you point it at a site: an
