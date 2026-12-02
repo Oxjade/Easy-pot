@@ -103,6 +103,17 @@ await step('running it again keeps canaries that are already live, instead of mi
   assert.deepEqual(again.sort(), first.decoys.map(d => d.paths[0]).sort());
 });
 
+await step('a site that can\'t be reached says so, instead of claiming it has no sitemap', async () => {
+  const dead = http.createServer().listen(0, '127.0.0.1');
+  await new Promise(r => dead.on('listening', r));
+  const port = dead.address().port;
+  dead.close();
+  const env = { ...process.env }; delete env.HTTPS_PROXY; delete env.https_proxy;
+  const e = await run(process.execPath, ['dist/cli.js', 'canaries', `http://127.0.0.1:${port}`, '--out', join(dir, 'y.json')], { env }).catch(err => err);
+  assert.match(e.stderr, new RegExp(`couldn't reach http://127\\.0\\.0\\.1:${port} \\(ECONNREFUSED\\)`));
+  assert.doesNotMatch(e.stderr, /found no robots\.txt/);
+});
+
 await step('a site with nothing to map gets a clear message, not an empty file', async () => {
   const empty = http.createServer((req, res) => { res.writeHead(404); res.end(); });
   await new Promise(r => empty.listen(0, '127.0.0.1', r));

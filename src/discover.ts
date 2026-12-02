@@ -10,15 +10,20 @@ const UA = 'easypot-canaries (+https://github.com/Oxjade/Easy-pot)';
 const MAX_SITEMAPS = 25;
 const MAX_URLS = 50_000;
 
-export interface Discovery { paths: string[]; sources: string[]; sitemaps: number }
+export interface Discovery { paths: string[]; sources: string[]; sitemaps: number; reachable: boolean; error?: string }
 
+let lastError = '';
 async function get(url: string): Promise<{ status: number; body: string } | null> {
   try {
     const r = await fetch(url, { headers: { 'user-agent': UA }, redirect: 'follow', signal: AbortSignal.timeout(15_000) });
     const buf = Buffer.from(await r.arrayBuffer());
     const gz = buf[0] === 0x1f && buf[1] === 0x8b;
     return { status: r.status, body: (gz ? gunzipSync(buf) : buf).toString('utf8') };
-  } catch { return null; }
+  } catch (e) {
+    const err = e as Error & { cause?: { code?: string; message?: string } };
+    lastError = err.cause?.code ?? err.cause?.message ?? err.message;
+    return null;
+  }
 }
 
 const sameSite = (a: URL, b: URL) => a.hostname.replace(/^www\./, '') === b.hostname.replace(/^www\./, '');
@@ -29,7 +34,9 @@ export async function discover(site: string): Promise<Discovery> {
   const sources: string[] = [];
   const sitemapQueue: string[] = [];
 
+  lastError = '';
   const robots = await get(new URL('/robots.txt', base).href);
+  let reachable = robots !== null;
   if (robots && robots.status === 200 && !/<html/i.test(robots.body)) {
     sources.push('robots.txt');
     for (const line of robots.body.split(/\r?\n/)) {
@@ -50,6 +57,7 @@ export async function discover(site: string): Promise<Discovery> {
     if (seen.has(url)) continue;
     seen.add(url);
     const r = await get(url);
+    if (r) reachable = true;
     if (!r || r.status !== 200 || !/<(urlset|sitemapindex)/i.test(r.body)) continue;
     const isIndex = /<sitemapindex/i.test(r.body);
     if (!isIndex) sitemaps++;
@@ -62,7 +70,7 @@ export async function discover(site: string): Promise<Discovery> {
     }
   }
   if (sitemaps) sources.push(sitemaps === 1 ? 'sitemap' : `${sitemaps} sitemaps`);
-  return { paths: [...paths], sources, sitemaps };
+  return { paths: [...paths], sources, sitemaps, reachable, error: reachable ? undefined : lastError || 'no response' };
 }
 
 /**

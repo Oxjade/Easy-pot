@@ -81,6 +81,10 @@ async function canaries(o: ReturnType<typeof parse>) {
 
   console.log(`Mapping ${site} …`);
   const found = await discover(site);
+  if (!found.reachable) {
+    const behindProxy = !!(process.env.HTTPS_PROXY || process.env.https_proxy);
+    fail(`couldn't reach ${site} (${found.error}). Check the address and that this machine can open it${behindProxy ? '. You are behind a proxy (HTTPS_PROXY is set): this needs Node 22.21 or later to use it' : ''}.`);
+  }
   const real = [...new Set([...found.paths, ...o.paths.map(normalizePath)])];
   const from = [...found.sources, ...(o.paths.length ? [`${o.paths.length} path(s) you gave`] : [])];
   if (!real.length) {
@@ -118,6 +122,14 @@ async function canaries(o: ReturnType<typeof parse>) {
   console.log(`\nUse them:
   In your app:   easypot({ decoys: canaries.decoys })   (load ${o.out} as canaries)
   As a service:  mount ${o.out} and set EASYPOT_CANARIES_FILE to its path${o.nginx ? `\n  nginx:         include ${o.nginx} next to easypot-decoys.conf` : ''}`);
+}
+
+// Node's fetch ignores HTTPS_PROXY unless NODE_USE_ENV_PROXY is set (Node 22.21+). Behind a proxy,
+// run again with it on, so mapping works on corporate networks without extra steps.
+if ((process.env.HTTPS_PROXY || process.env.https_proxy) && !process.env.NODE_USE_ENV_PROXY) {
+  const { spawnSync } = await import('node:child_process');
+  const r = spawnSync(process.execPath, ['--disable-warning=UNDICI-EHPA', ...process.execArgv, ...process.argv.slice(1)], { stdio: 'inherit', env: { ...process.env, NODE_USE_ENV_PROXY: '1' } });
+  process.exit(r.status ?? 1);
 }
 
 const [command, ...args] = process.argv.slice(2);
