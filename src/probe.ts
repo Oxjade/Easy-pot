@@ -20,32 +20,54 @@ function get(base: URL, path: string): Promise<Answer> {
 }
 
 /**
- * Built-in decoys must never hide a real page: a WordPress site has a real /wp-login.php, many
- * apps have a real /admin. At startup, ask the upstream for each built-in decoy path and switch the
- * decoy off wherever the app answers with a real page. A path that gets the same answer as one
- * that can't exist (a "soft 404", common in single-page apps) is not a real page.
+ * Built-in decoys must never hide a real page: a WordPress site has a real /wp-login.php, many apps
+ * have a real /admin. EasyPot asks your app for each built-in decoy path and switches the decoy off
+ * wherever the app answers with a real page. A path answered the same way as one that can't exist
+ * (a "soft 404", common in single-page apps) is not a real page.
  *
- * Waits up to waitMs for the upstream to come up, since in Docker Compose it often starts later.
+ * It fails safe: the fake login pages, the decoys most likely to share a path with a real page, stay
+ * off until the check has run. If your app can't be reached yet (it's still starting, DNS hiccup),
+ * the check keeps retrying in the background, and re-runs every few hours to catch pages added later.
+ * File decoys (.env, .git, …) are served from the start: no real site serves those publicly.
  */
-export async function skipRealPages(upstream: string, builtins: DecoyDef[], router: DecoyRouter, waitMs = 30_000): Promise<void> {
+export function guardRealPages(upstream: string, builtins: DecoyDef[], router: DecoyRouter,
+  timing = { fastRetryMs: 2000, fastForMs: 30_000, slowRetryMs: 30_000, recheckMs: 6 * 3_600_000 }): void {
   const base = new URL(upstream);
-  const missing = `/easypot-startup-check-${Date.now().toString(36)}`;
-  let baseline: Answer = null;
-  const deadline = Date.now() + waitMs;
-  while (!(baseline = await get(base, missing)) && Date.now() < deadline) await new Promise(r => setTimeout(r, 2000));
-  if (!baseline) {
-    console.warn(`[easypot] couldn't reach ${upstream} at startup, so built-in decoys weren't checked against real pages; set "exclude" for any real page they cover`);
-    return;
-  }
-  const real: string[] = [];
-  for (const d of builtins) {
-    for (const path of d.paths) {
-      if (path.endsWith('*')) continue;
-      const r = await get(base, path);
-      if (!r || r.status >= 400) continue;
-      const soft404 = r.status === baseline.status && Math.abs(r.len - baseline.len) < 64;
-      if (!soft404) { router.disablePath(path, d); real.push(path); }
+  const isLogin = (d: DecoyDef) => d.id === 'admin-login';
+  const logins = builtins.filter(isLogin).flatMap(d => d.paths);
+  for (const d of builtins.filter(isLogin)) for (const p of d.paths) router.disablePath(p, d);
+
+  const started = Date.now();
+  let warned = false;
+  let checkedOnce = false;
+  const run = async (): Promise<void> => {
+    const baseline = await get(base, `/easypot-startup-check-${Date.now().toString(36)}`);
+    if (!baseline) {
+      if (!checkedOnce && !warned) {
+        warned = true;
+        console.warn(`[easypot] can't reach ${upstream} yet to check built-in decoys against real pages; the fake login pages (${logins.join(', ')}) stay off until it can, retrying`);
+      }
+      const delay = checkedOnce ? timing.recheckMs : Date.now() - started < timing.fastForMs ? timing.fastRetryMs : timing.slowRetryMs;
+      setTimeout(() => void run(), delay).unref();
+      return;
     }
-  }
-  if (real.length) console.log(`[easypot] ${real.length} built-in decoy path(s) are real pages on your site and were left alone: ${real.join(', ')}`);
+    const real: string[] = [];
+    const on: string[] = [];
+    for (const d of builtins) {
+      for (const path of d.paths) {
+        if (path.endsWith('*')) continue;
+        const r = await get(base, path);
+        const isReal = !!r && r.status < 400 && !(r.status === baseline.status && Math.abs(r.len - baseline.len) < 64);
+        if (isReal) { router.disablePath(path, d); real.push(path); }
+        else if (r) { router.enablePath(path, d); if (isLogin(d)) on.push(path); }
+        else router.disablePath(path, d);   // no answer for this path: leave it alone until the next check
+      }
+    }
+    if (!checkedOnce || real.length) {
+      console.log(`[easypot] checked ${upstream}: ${real.length ? `${real.length} built-in decoy path(s) are real pages on your site and were left alone: ${real.join(', ')}` : 'no built-in decoy covers a real page'}${on.length ? `; fake login pages on: ${on.join(', ')}` : ''}`);
+    }
+    checkedOnce = true;
+    setTimeout(() => void run(), timing.recheckMs).unref();
+  };
+  void run();
 }

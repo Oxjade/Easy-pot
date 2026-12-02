@@ -3,13 +3,13 @@ import { ConfigError, loadConfig } from './config.js';
 import { DecoyRouter, builtinDecoys } from './decoys.js';
 import { HitLogger } from './logger.js';
 import { Proxy } from './proxy.js';
-import { skipRealPages } from './probe.js';
+import { guardRealPages } from './probe.js';
 
 async function main(): Promise<void> {
   const cfg = loadConfig();
   const builtins = cfg.useBuiltinDecoys ? builtinDecoys() : [];
   const decoys = new DecoyRouter([...builtins, ...cfg.decoys], cfg.exclude);
-  if (builtins.length && cfg.checkRealPages && !cfg.decoysOnly) await skipRealPages(cfg.upstream, builtins, decoys);
+  if (builtins.length && cfg.checkRealPages && !cfg.decoysOnly) guardRealPages(cfg.upstream, builtins, decoys);
   const logger = new HitLogger(cfg.logPath, cfg.logMaxBytes);
   const proxy = new Proxy(cfg, decoys, logger);
 

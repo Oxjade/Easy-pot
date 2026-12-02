@@ -75,7 +75,9 @@ await step('a built-in decoy (.env) is served instead of reaching the app, and l
 });
 
 await step('a built-in decoy whose path is a real page on the site is left alone', async () => {
+  for (let i = 0; i < 50 && !log.includes('[easypot] checked'); i++) await wait(100);
   assert.match(log, /built-in decoy path\(s\) are real pages on your site and were left alone: \/wp-login\.php/);
+  assert.match(log, /fake login pages on: \/admin, \/admin\/, \/wp-admin, \/wp-admin\//);
   const r = await req('/wp-login.php');
   assert.match(r.text, /the real WordPress login page/);
   assert.match((await req('/wp-admin')).text, /Admin sign in/, 'other admin decoys stay on');
@@ -136,6 +138,34 @@ await step('refuses to start without an upstream, with a message that says what 
   });
   assert.equal(out.code, 1);
   assert.match(out.o, /no upstream set: point EasyPot at your app with EASYPOT_UPSTREAM/);
+});
+
+await step('if the app is unreachable at startup, the fake logins stay off until the check can run', async () => {
+  const APP = PX + 40, EP = PX + 41;
+  const dir7 = mkdtempSync(join(tmpdir(), 'easypot-failsafe-'));
+  writeFileSync(join(dir7, 'cfg.json'), JSON.stringify({ listen: { host: '127.0.0.1', port: EP }, upstream: `http://127.0.0.1:${APP}`, logPath: '', health: { port: 0 } }));
+  const p7 = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'dist/index.js'], { env: { ...process.env, EASYPOT_CONFIG: join(dir7, 'cfg.json') }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let o = ''; p7.stdout.on('data', d => { o += d; }); p7.stderr.on('data', d => { o += d; });
+  let late;
+  try {
+    for (let i = 0; i < 50 && !o.includes('listening on port'); i++) await wait(100);
+    const get = path => fetch(`http://127.0.0.1:${EP}${path}`).then(async r => ({ status: r.status, text: await r.text() }));
+    // App not up yet: no fake login anywhere (EasyPot can't know /admin isn't real), file decoys already on.
+    await wait(300);
+    assert.match(o, /can't reach .* yet to check built-in decoys against real pages; the fake login pages \(\/admin, \/admin\/, \/wp-login\.php, \/wp-admin, \/wp-admin\/\) stay off until it can, retrying/);
+    for (const path of ['/admin', '/admin/', '/wp-admin', '/wp-login.php']) assert.doesNotMatch((await get(path)).text, /Admin sign in/, `${path} served a fake login before the check`);
+    assert.match((await get('/.env')).text, /AWS_ACCESS_KEY_ID=/);
+    // The app comes up, with a real /admin (a redirect, like spenda.africa's).
+    late = http.createServer((req, res) => {
+      const path = new URL(req.url, 'http://x').pathname;
+      if (path === '/admin' || path === '/admin/') { res.writeHead(302, { location: '/login' }); return res.end(); }
+      res.writeHead(404); res.end('not found');
+    }).listen(APP);
+    for (let i = 0; i < 60 && !o.includes('[easypot] checked'); i++) await wait(100);
+    assert.match(o, /real pages on your site and were left alone: \/admin, \/admin\//);
+    assert.equal((await fetch(`http://127.0.0.1:${EP}/admin`, { redirect: 'manual' })).status, 302, 'the real /admin must reach the app');
+    assert.match((await get('/wp-admin')).text, /Admin sign in/, 'fake logins on paths that are not real turn on after the check');
+  } finally { p7.kill(); late?.close(); }
 });
 
 await step('decoys-only mode: no upstream, decoys answered, every other path is a 404', async () => {

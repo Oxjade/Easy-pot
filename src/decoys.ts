@@ -52,9 +52,11 @@ export class DecoyRouter {
   readonly all: DecoyDef[];
 
   /** @param exclude paths that must always reach your app, never a decoy (case-insensitive, exact). */
+  private skip: Set<string>;
+
   constructor(decoys: DecoyDef[], exclude: string[] = []) {
     this.all = decoys;
-    const skip = new Set(exclude.map(p => p.toLowerCase()));
+    const skip = this.skip = new Set(exclude.map(p => p.toLowerCase()));
     for (const d of decoys) {
       for (const raw of d.paths) {
         const p = raw.toLowerCase();
@@ -71,6 +73,12 @@ export class DecoyRouter {
   disablePath(path: string, owner: DecoyDef): void {
     const p = path.toLowerCase();
     if (this.exact.get(p) === owner) this.exact.delete(p);
+  }
+
+  /** Serve this decoy on this exact path again, unless it's excluded or something else answers it. */
+  enablePath(path: string, owner: DecoyDef): void {
+    const p = path.toLowerCase();
+    if (!this.skip.has(p) && !this.exact.has(p)) this.exact.set(p, owner);
   }
 
   match(ctx: ReqCtx): DecoyMatch | undefined {

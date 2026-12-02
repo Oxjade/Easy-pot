@@ -330,7 +330,7 @@ UPSTREAM=http://10.0.1.20:3000
       <pre class="doc-code" data-lang="text"><code>[easypot] listening on port 8080, forwarding to http://app:3000
 [easypot] 6 decoy(s) active, logging hits to /var/lib/easypot/easypot-hits.jsonl
 [easypot] health check on port 8081</code></pre>
-      <p>If your site has real pages at any of the built-in decoy paths (WordPress has a real <code>/wp-login.php</code>, for example), EasyPot finds them at startup and leaves them alone, and lists them here.</p>
+      <p>Right after, EasyPot checks your app for real pages at the built-in decoy paths (WordPress has a real <code>/wp-login.php</code>, for example), leaves any it finds alone, and logs a <code>checked …</code> line listing them. The fake login pages (<code>/admin</code>, <code>/wp-admin</code>, <code>/wp-login.php</code>) only switch on after that check, so if your app is still starting, they stay off and EasyPot keeps retrying until it can check. The check runs again every 6 hours, so pages your site adds later are left alone too.</p>
       <p>Then, from your own computer:</p>
       <pre class="doc-code" data-lang="bash"><code># Your real site, through EasyPot
 curl -I https://example.com/
@@ -430,7 +430,7 @@ docker compose exec easypot tail -f /var/lib/easypot/easypot-hits.jsonl</code></
       <p><strong>No HTTPS, or a certificate error (in front of your app).</strong> Run <code>docker compose logs caddy</code>. Almost always, either DNS doesn't point at this server yet (<code>dig +short example.com</code>), or ports 80 and 443 are closed in your cloud firewall.</p>
       <p><strong>Every hit has the same IP.</strong></p>
       <ul><li>If you're testing from the server itself, you'll see a local or Docker network address. Test from another machine.</li><li>Otherwise the number of trusted proxies is wrong: Express's <code>trust proxy</code>, <code>trustProxy</code>, or <code>EASYPOT_TRUST_PROXY</code>, depending on how you run it. See <a href="#behind-cloudflare">Behind Cloudflare</a> if a CDN is involved.</li></ul>
-      <p><strong>A real page on your site now shows a fake login or file.</strong> In your app's code, turn <code>logins</code> off or add the path to <code>exclude</code>. In front of your app, add its path to <code>exclude</code> (see <a href="#your-own-decoys">Your own decoys</a>) and run <code>docker compose up -d</code>. EasyPot already skips real pages it can detect at startup. If your app wasn't reachable during startup, the startup log says the check was skipped; restarting EasyPot once the app is up runs it again.</p>
+      <p><strong>A real page on your site now shows a fake login or file.</strong> In your app's code, turn <code>logins</code> off or add the path to <code>exclude</code>. In front of your app, add its path to <code>exclude</code> (see <a href="#your-own-decoys">Your own decoys</a>) and run <code>docker compose up -d</code>. EasyPot already leaves alone every real page it can detect, and keeps the fake login pages off until it has checked; pages it can't detect, such as client-side routes in a single-page app, need <code>exclude</code>.</p>
     </main>
   </div>
 

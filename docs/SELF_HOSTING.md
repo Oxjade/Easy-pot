@@ -431,7 +431,7 @@ On the server, `docker compose ps` should show `easypot` as **(healthy)** and `c
 [easypot] health check on port 8081
 ```
 
-If your site has real pages at any of the built-in decoy paths (WordPress has a real `/wp-login.php`, for example), EasyPot finds them at startup and leaves them alone, and lists them here.
+Right after, EasyPot checks your app for real pages at the built-in decoy paths (WordPress has a real `/wp-login.php`, for example), leaves any it finds alone, and logs a `checked …` line listing them. The fake login pages (`/admin`, `/wp-admin`, `/wp-login.php`) only switch on after that check, so if your app is still starting, they stay off and EasyPot keeps retrying until it can check. The check runs again every 6 hours, so pages your site adds later are left alone too.
 
 Then, from your own computer:
 
@@ -645,4 +645,4 @@ If that fails: check the service name or IP and the port; in layout C, make sure
 - If you're testing from the server itself, you'll see a local or Docker network address. Test from another machine.
 - Otherwise the number of trusted proxies is wrong: Express's `trust proxy`, `trustProxy`, or `EASYPOT_TRUST_PROXY`, depending on how you run it. See [Behind Cloudflare](#behind-cloudflare) if a CDN is involved.
 
-**A real page on your site now shows a fake login or file.** In your app's code, turn `logins` off or add the path to `exclude`. In front of your app, add its path to `exclude` (see [Your own decoys](#your-own-decoys)) and run `docker compose up -d`. EasyPot already skips real pages it can detect at startup. If your app wasn't reachable during startup, the startup log says the check was skipped; restarting EasyPot once the app is up runs it again.
+**A real page on your site now shows a fake login or file.** In your app's code, turn `logins` off or add the path to `exclude`. In front of your app, add its path to `exclude` (see [Your own decoys](#your-own-decoys)) and run `docker compose up -d`. EasyPot already leaves alone every real page it can detect, and keeps the fake login pages off until it has checked; pages it can't detect, such as client-side routes in a single-page app, need `exclude`.

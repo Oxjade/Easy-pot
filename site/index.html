@@ -113,7 +113,7 @@
           <li><code>/admin</code>, <code>/wp-login.php</code> — a fake admin login page.</li>
           <li>Canaries for your site: <code>npx easypot canaries https://yoursite.com</code> maps your real paths and writes look-alikes around them, like <code>/api/v1/admin/orders</code> next to <code>/api/v1/orders</code>.</li>
           <li>Your own — any path (or prefix, like <code>/api/internal/*</code>), any status, any body, in <code>easypot.config.json</code>.</li>
-          <li>Real pages are never covered: if your site has a real <code>/admin</code> or <code>/wp-login.php</code>, EasyPot spots it at startup and leaves it alone.</li>
+          <li>Real pages are never covered: if your site has a real <code>/admin</code> or <code>/wp-login.php</code>, EasyPot checks your site first and leaves it alone.</li>
         </ul>
         <div class="limits">
           <p>What this tool deliberately doesn't do: score visitors, classify them, block anyone, read the log back to you, or send an alert anywhere. It serves fake endpoints and writes down who touched them — nothing more.</p>
