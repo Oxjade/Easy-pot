@@ -160,10 +160,22 @@ docker run -d --name easypot --restart unless-stopped \
 - `EASYPOT_DECOYS_ONLY=true` means EasyPot never forwards anything: it answers decoy paths and returns 404 for anything else.
 - `EASYPOT_TRUST_PROXY` is the number of proxies that add to `X-Forwarded-For` before a request reaches EasyPot: `1` for nginx or a load balancer on its own, `2` when a CDN such as Cloudflare or CloudFront sits in front of it. Getting this right is what makes the log show the visitor's address.
 
+**Without Docker**, as a systemd service. `install.sh` installs Node.js if the server doesn't have it, creates an `easypot` system user and starts EasyPot at boot. From then on, `git pull` in the clone rebuilds and restarts it:
+
+```bash
+git clone https://github.com/Oxjade/Easy-pot.git
+cd Easy-pot
+./install.sh
+sudo ./install.sh --service beside --listen 10.0.1.30 --trust-proxy 1
+```
+
+`--listen` is the same private IP as above; leave it out when nginx runs on this same server (EasyPot then listens on `127.0.0.1`).
+
 Check it started:
 
 ```bash
-docker logs easypot
+docker logs easypot            # with Docker
+journalctl -u easypot          # without
 ```
 
 ```text
@@ -299,13 +311,15 @@ Then pick the layout that matches how your app runs:
 |---|---|---|
 | **A.** in Docker Compose | Add EasyPot and Caddy to your existing `docker-compose.yml` | its service name, e.g. `http://app:3000` |
 | **B.** on another server | A separate EasyPot server, from [`deploy/protect`](../deploy/protect) | its private IP, e.g. `http://10.0.1.20:3000` |
-| **C.** on this server, outside Docker (systemd, PM2, …) | [`deploy/protect`](../deploy/protect) on the same server | `http://host.docker.internal:3000` |
+| **C.** on this server, outside Docker (systemd, PM2, …) | [`deploy/protect`](../deploy/protect) on the same server | `http://host.docker.internal:3000` (without Docker: `http://127.0.0.1:3000`) |
+
+Layouts B and C also run without Docker: see the end of step 3.
 
 Layout A is the simplest to secure: your app never needs a public port at all.
 
 ### 1. Prepare the server
 
-Install Docker (this also installs Docker Compose and starts Docker on every boot):
+Install Docker (this also installs Docker Compose and starts Docker on every boot). Skip this if you'll use layout B or C without Docker:
 
 ```bash
 curl -fsSL https://get.docker.com | sh
@@ -420,6 +434,16 @@ UPSTREAM=http://10.0.1.20:3000
 In layout C, your app must listen on all interfaces (`0.0.0.0`), not only on the loopback address, or the EasyPot container can't reach it. Step 5 makes sure that doesn't expose it to the internet.
 
 Then start it with `docker compose up -d`.
+
+**Layouts B and C without Docker.** After editing `.env` as above:
+
+```bash
+cd ../..                               # the Easy-pot directory
+./install.sh                           # Node.js if missing, build, and auto-update on git pull
+sudo ./install.sh --service protect    # EasyPot and Caddy as systemd services
+```
+
+This installs Caddy if it isn't there, writes its configuration from your `.env`, and runs both as services that start at boot. EasyPot listens on `127.0.0.1:8080` only, so nothing reaches it except through Caddy. In layout C your app can keep listening on `127.0.0.1`. If nginx or a load balancer already handles HTTPS on this server, add `--no-caddy` and point it at `127.0.0.1:8080`. Check it with `./install.sh --status` and `journalctl -u easypot`.
 
 ### 4. Check it's working
 
@@ -589,6 +613,7 @@ Mount the file at `/etc/easypot/easypot.config.json` in the container:
 - **Beside your existing proxy:** add `-v /path/to/easypot.config.json:/etc/easypot/easypot.config.json:ro` to `docker run`, and add your new paths to your nginx, load balancer or ingress rule too.
 - **In front of your app, layout A:** add `- ./easypot.config.json:/etc/easypot/easypot.config.json:ro` under the `easypot` service's `volumes:`.
 - **In front of your app, layouts B and C:** put the file in `deploy/protect/` and uncomment the matching line in its `docker-compose.yml`.
+- **Without Docker:** put the file in the root of your clone, then `sudo systemctl restart easypot`.
 
 EasyPot refuses to start if the file has a mistake, and says which entry is wrong.
 
@@ -602,6 +627,9 @@ docker exec easypot tail -f /var/lib/easypot/easypot-hits.jsonl
 
 # In front of your app
 docker compose exec easypot tail -f /var/lib/easypot/easypot-hits.jsonl
+
+# Without Docker
+sudo tail -f /var/lib/easypot/easypot-hits.jsonl
 ```
 
 Any log shipper (Vector, Fluent Bit, Promtail, the Datadog agent…) can forward it to the tool you already use. Or set `EASYPOT_LOG_PATH=-` to write hits to the container's output instead. The file rotates to `easypot-hits.jsonl.1` when it reaches 50 MB; set `EASYPOT_LOG_MAX_MB` to change that.
@@ -612,10 +640,11 @@ Any log shipper (Vector, Fluent Bit, Promtail, the Datadog agent…) can forward
 - **Beside your existing proxy:** `git pull` in your clone, `docker build -t easypot .`, then `docker rm -f easypot` and run the same `docker run` command again. The hit log is kept in its volume.
 - **In front of your app, layout A:** `git -C easypot pull`, then `docker compose up -d --build`.
 - **In front of your app, layouts B and C:** `git pull` in `Easy-pot/deploy/protect`, then `docker compose up -d --build`.
+- **Without Docker:** `git pull` in your clone. That's all: it rebuilds and restarts the service by itself (if your user can't `sudo` without a password, it asks you to run `sudo ./install.sh --update`).
 
 Your `.env`, `Caddyfile`, nginx files and `easypot.config.json` are never touched by an update.
 
-**Restarts and reboots** are handled for you: everything runs with `restart: unless-stopped`, and Docker starts on boot.
+**Restarts and reboots** are handled for you: with Docker everything runs with `restart: unless-stopped` and Docker starts on boot; without Docker, systemd restarts EasyPot if it stops and starts it on boot.
 
 **Backups:** there's nothing critical to back up. The hit log is in the `easypot-data` volume; in front of your app, certificates are in `caddy-data` and are re-issued automatically if lost.
 
@@ -623,6 +652,7 @@ Your `.env`, `Caddyfile`, nginx files and `easypot.config.json` are never touche
 
 - **In your app's code:** remove the line and `npm uninstall easypot`.
 - **Beside your existing proxy:** remove the routing rule (or the `include` line) and reload, then `docker rm -f easypot`.
+- **Without Docker:** `sudo ./install.sh --uninstall`, plus the routing rule if you're beside your proxy. The hit log stays in `/var/lib/easypot` until you delete it.
 - **In front of your app:** `docker compose down` (add `-v` to delete the hit log and certificates too). In layout A, also remove the `easypot` and `caddy` services and give your app back its `ports:`.
 
 ## Troubleshooting

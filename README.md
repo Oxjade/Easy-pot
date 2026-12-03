@@ -64,9 +64,16 @@ docker run -d --name easypot --restart unless-stopped \
   -v easypot-data:/var/lib/easypot easypot
 ```
 
+No Docker? The same thing as a systemd service. `install.sh` installs Node.js if it's missing, and from then on `git pull` updates and restarts it:
+
+```bash
+git clone https://github.com/Oxjade/Easy-pot.git && cd Easy-pot
+./install.sh && sudo ./install.sh --service beside --listen 10.0.1.30
+```
+
 Then, for nginx, include [`deploy/nginx/easypot-decoys.conf`](deploy/nginx/easypot-decoys.conf) in your `server {}` block. Real traffic never touches EasyPot, and if it's ever down, the decoy paths just return 404.
 
-**In front of your app**, for new or small sites: [`deploy/protect`](deploy/protect) runs Caddy (automatic HTTPS) in front of EasyPot in front of your app. Point your domain at the server, set your app's address in `.env`, `docker compose up -d`.
+**In front of your app**, for new or small sites: [`deploy/protect`](deploy/protect) runs Caddy (automatic HTTPS) in front of EasyPot in front of your app. Point your domain at the server, set your app's address in `.env`, then `docker compose up -d`, or without Docker `./install.sh && sudo ./install.sh --service protect` (installs Caddy too).
 
 **Read the [production guide](docs/SELF_HOSTING.md)** for both, step by step: nginx, AWS load balancers and Kubernetes; Docker Compose and single-server setups; Cloudflare; custom decoys; updates and troubleshooting. The same guide is on the website's Docs page.
 

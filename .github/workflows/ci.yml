@@ -37,3 +37,54 @@ jobs:
           done
           docker logs easypot
           exit 1
+
+  native:
+    name: install.sh (no Docker, real systemd)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint the shell scripts
+        run: shellcheck -S warning install.sh .githooks/*
+      - name: Clone to /opt, as an admin would
+        run: |
+          sudo mkdir -p /opt/easypot && sudo chown "$USER" /opt/easypot
+          git clone -q "file://$GITHUB_WORKSPACE" /opt/easypot
+      - name: Build without root, hooks on
+        working-directory: /opt/easypot
+        run: ./install.sh && test "$(git config core.hooksPath)" = .githooks
+      - name: Beside your proxy, decoys only
+        working-directory: /opt/easypot
+        run: |
+          sudo ./install.sh --service beside
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/.env)" = 200 ]
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/)" = 404 ]
+          sudo grep -q '"/.env"' /var/lib/easypot/easypot-hits.jsonl
+      - name: git pull rebuilds and restarts it
+        run: |
+          git -C "$GITHUB_WORKSPACE" -c user.name=ci -c user.email=ci@example.com commit -q --allow-empty -m "ci: bump"
+          before=$(systemctl show -p ExecMainPID --value easypot)
+          git -C /opt/easypot pull -q 2>&1 | tee /tmp/pull.log
+          grep -q "EasyPot update" /tmp/pull.log
+          [ "$(systemctl show -p ExecMainPID --value easypot)" != "$before" ]
+          curl -fsS -o /dev/null 127.0.0.1:8081/
+      - name: In front of an app, with Caddy and HTTPS
+        working-directory: /opt/easypot
+        run: |
+          mkdir -p /tmp/app && echo "real app" > /tmp/app/index.html
+          (cd /tmp/app && nohup python3 -m http.server 3000 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          printf 'DOMAINS=localhost\nUPSTREAM=http://host.docker.internal:3000\n' > deploy/protect/.env
+          sudo ./install.sh --service protect
+          systemctl is-active easypot easypot-caddy
+          sleep 3
+          curl -fsSk https://localhost/ | grep -q "real app"
+          body=$(curl -sk https://localhost/.env); [ -n "$body" ]; if grep -q "real app" <<<"$body"; then echo "/.env reached the app"; exit 1; fi
+      - name: Uninstall keeps the hit log
+        working-directory: /opt/easypot
+        run: |
+          sudo ./install.sh --uninstall
+          if systemctl is-active --quiet easypot; then echo "still running"; exit 1; fi
+          sudo test -f /var/lib/easypot/easypot-hits.jsonl
+      - name: Logs
+        if: failure()
+        run: sudo journalctl -u easypot -u easypot-caddy --no-pager -n 100

@@ -1,0 +1,5 @@
+#!/bin/sh
+# After `git pull --rebase`: same as post-merge. (Ignored for `git commit --amend`.)
+[ "$1" = rebase ] || exit 0
+[ "${EASYPOT_SKIP_UPDATE:-}" = 1 ] && exit 0
+exec "$(git rev-parse --show-toplevel)/install.sh" --update
